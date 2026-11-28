@@ -1,4 +1,4 @@
-/* map-view.js v5 — рисование блок-схемы программы МК-61.
+/* map-view.js v6 — рисование блок-схемы программы МК-61.
    Только картинка. Расчёт (участки, переходы, циклы) берёт из analyze61.js:
    an = { size, rows, blocks, edges, loops, warnings }
    rows[i]   = { addr, len, kind, text }
@@ -18,12 +18,17 @@
    5) участок из одной ячейки подписывается «00», а не «00–00».
 
    Что нового в v5:
-   6) строка-источник перехода ищется ТРЕМЯ способами: по addr, по цели
-      внутри участка и по цели во всей программе. Раньше при несовпадении
-      addr подпись падала на name из анализа, а там встречаются искажённые
-      имена вида «Б∨=0» вместо «F x=0»;
-   7) version: 5 — видно в подвале страницы, чтобы больше не гадать,
-      какой файл реально загрузил браузер. */
+   6) строка-источник перехода ищется тремя способами: по addr, по цели
+      внутри участка и по цели во всей программе;
+   7) version: 5 — видно в подвале страницы.
+
+   Что нового в v6:
+   8) поле name из analyze61 БОЛЬШЕ НЕ ИСПОЛЬЗУЕТСЯ для подписи. Причина:
+      в нём встречаются искажённые имена вида «Б∨=0» вместо «F x=0».
+      Теперь подпись — только текст строки-источника (последняя строка
+      участка с «→»), а если её нет — просто «→ 05»;
+   9) sourceRow(): строка ищется назад по участку, начиная с последней;
+  10) version: 6. */
 (function (global) {
   'use strict';
 
@@ -125,7 +130,25 @@
     return isNaN(n) ? null : n;
   }
 
-  /* строка, из которой выходит переход с такой целью */
+  /* Строка участка, из которой выходит переход.
+     Идём НАЗАД от конца участка: переход почти всегда в последней строке.
+     Сначала ищем строку с нужной целью, потом — любую со стрелкой. */
+  function sourceRow(area, e) {
+    var list = (area && area.rows) ? area.rows : [];
+    var target = num(e && e.target, -1);
+    var i, tt;
+    for (i = list.length - 1; i >= 0; i--) {
+      tt = jumpTargetOf(rowText(list[i]));
+      if (tt === null) continue;
+      if (target < 0 || tt === target) return list[i];
+    }
+    for (i = list.length - 1; i >= 0; i--) {
+      if (jumpTargetOf(rowText(list[i])) !== null) return list[i];
+    }
+    return null;
+  }
+
+  /* строка, из которой выходит переход с такой целью (по всей программе) */
   function findJumpRow(an, target, area) {
     var list = (area && area.rows) ? area.rows : rowsOf(an);
     var i, tt;
@@ -138,24 +161,26 @@
     return null;
   }
 
-  /* Подпись перехода. Порядок поиска:
-     1) строка по адресу источника (если analyze61 дал верный addr);
-     2) строка внутри участка-источника с нужной целью;
-     3) строка во всей программе с нужной целью;
-     4) name из analyze61; 5) слово «переход».
-     Именно шаги 2–3 спасают от искажённых имён вида «Б∨=0». */
-  function edgeLabel(an, e) {
+  /* Подпись перехода. Порядок:
+     1) sourceRow() — последняя строка участка-источника со стрелкой;
+     2) findJumpRow() по всей программе;
+     3) «→ 05» — только цель.
+     Поле name из analyze61 не используется: в нём встречаются
+     искажённые имена вида «Б∨=0» вместо «F x=0». */
+  function edgeLabel(an, e, area) {
     var target = num(e && e.target, -1);
-    var r = rowByAddr(an, num(e && e.addr, -1));
-    if (r && jumpTargetOf(rowText(r)) === null) r = null;
-    if (!r) r = findJumpRow(an, target, e && e._area);
+    var r = sourceRow(area, e);
+    if (!r && e && e.addr !== undefined) {
+      var byAddr = rowByAddr(an, num(e.addr, -1));
+      if (byAddr && jumpTargetOf(rowText(byAddr)) !== null) r = byAddr;
+    }
     if (!r) r = findJumpRow(an, target, null);
     if (r) {
       var t = shortCommand(rowText(r));
       if (t && t !== '\u2014' && t !== '') return t;
     }
-    var n = String((e && e.name) || '').replace(/\s+/g, ' ').trim();
-    return n || '\u043f\u0435\u0440\u0435\u0445\u043e\u0434';
+    if (target >= 0) return '\u2192 ' + pad2(target);
+    return '\u043f\u0435\u0440\u0435\u0445\u043e\u0434';
   }
 
   function layout(an) {
@@ -185,7 +210,7 @@
       if (!areas[f]) continue;
       var back = !!e.back || (f === t);
       e._area = areas[f];
-      var label = edgeLabel(an, e);
+      var label = edgeLabel(an, e, areas[f]);
       if (f === t) {
         areas[f].loops.push({ name: label, target: num(e.target, areas[f].start) });
       } else if (areas[t]) {
@@ -376,11 +401,12 @@
     layout: layout,
     mermaid: mermaid,
     edgeLabel: edgeLabel,
+    sourceRow: sourceRow,
     shortCommand: shortCommand,
     jumpTargetOf: jumpTargetOf,
     findJumpRow: findJumpRow,
     lastCell: lastCell,
     rng: rng,
-    version: 5
+    version: 6
   };
 })(typeof window !== 'undefined' ? window : this);
