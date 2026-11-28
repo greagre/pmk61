@@ -106,14 +106,14 @@
 
 <div class="foot">
   Версия карты: <span class="ver" id="mvver">?</span> ·
-  Открывать со <code>?v=8</code>, иначе браузер покажет старую версию из кэша.
+  Открывать со <code>?v=10</code>, иначе браузер покажет старую версию из кэша.
 </div>
 
 <script src="core.js?v=14"></script>
 <script src="disasm61.js?v=8"></script>
 <script src="analyze61.js?v=2"></script>
 <script src="codes-addr.js?v=3"></script>
-<script src="map-view.js?v=6"></script>
+<script src="map-view.js?v=7"></script>
 <script>
 (function () {
   'use strict';
@@ -135,7 +135,7 @@
   var mvver = document.getElementById('mvver');
 
   /* Показываем, какой именно файл модуля загрузил браузер:
-     если тут не 6 — значит работает старая копия из кэша. */
+     если тут не 7 — значит работает старая копия. */
   mvver.textContent = (MV && MV.version) ? String(MV.version) : 'не загрузился';
 
   /* Примеры записаны «по-журнальному»: адрес перехода — одно число.
@@ -178,6 +178,13 @@
     return b.end;
   }
 
+  /* подпись перехода — из текста строки, а не из ed.name:
+     в name встречаются искажённые имена вида «Б∨=0». */
+  function jumpLabel(an, ed) {
+    if (MV && MV.edgeLabel) return MV.edgeLabel(an, ed, null);
+    return ed.name || '';
+  }
+
   /* ---------- листинг ---------- */
   function drawList(an) {
     if (!an.blocks.length) return '<div class="msg">Участков нет.</div>';
@@ -206,17 +213,12 @@
           }
         }
       }
-      /* подпись перехода — тоже из текста строки, а не из ed.name:
-         в name встречаются искажённые имена вида «Б∨=0». */
       for (var e = 0; e < an.edges.length; e++) {
         var ed = an.edges[e];
         if (ed.from !== b.n) continue;
-        var lab = ed.name;
-        if (MV && MV.sourceRow) {
-          var sr = MV.sourceRow(an.blocks ? null : null, null); /* заглушка не используется */
-        }
         h.push('<div class="jump' + (ed.back ? ' back' : '') + '">' +
-               (ed.back ? '↺ назад на ' : '→ на ') + pad(ed.target) + ' · ' + esc(lab) + '</div>');
+               (ed.back ? '↺ назад на ' : '→ на ') + pad(ed.target) + ' · ' +
+               esc(jumpLabel(an, ed)) + '</div>');
       }
       h.push('</div>');
     }
