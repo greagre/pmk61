@@ -101,13 +101,13 @@
   <div id="mmBox"></div>
 </div>
 
-<div class="foot">Открывать со <code>?v=5</code>, иначе браузер покажет старую версию из кэша.</div>
+<div class="foot">Открывать со <code>?v=6</code>, иначе браузер покажет старую версию из кэша.</div>
 
 <script src="core.js?v=14"></script>
 <script src="disasm61.js?v=8"></script>
 <script src="analyze61.js?v=2"></script>
 <script src="codes-addr.js?v=3"></script>
-<script src="map-view.js?v=2"></script>
+<script src="map-view.js?v=4"></script>
 <script>
 (function () {
   'use strict';
@@ -135,7 +135,8 @@
   };
 
   var view = 'map';
-  var last = null;
+  var last = null;      /* анализ последнего ввода */
+  var lastMap = null;   /* то, что вернул MKMap.render: { areas, mermaid } */
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -146,6 +147,14 @@
     n = Number(n) | 0;
     if (n < 0) return '??';
     return n < 10 ? '0' + n : String(n);
+  }
+
+  /* диапазон адресов: для одной ячейки — просто 00 */
+  function rng(a, b) {
+    if (MV && MV.rng) return MV.rng(a, b);
+    var x = Number(a) | 0;
+    var y = Number(b) | 0;
+    return (x === y) ? pad(x) : pad(x) + '–' + pad(y);
   }
 
   function lastCellOf(an, b) {
@@ -160,13 +169,13 @@
     for (var i = 0; i < an.blocks.length; i++) {
       var b = an.blocks[i];
       h.push('<div class="blk"><div class="bh">Участок ' + (b.n + 1) +
-             ' · адреса ' + pad(b.start) + '–' + pad(lastCellOf(an, b)) + '</div>');
+             ' · адреса ' + rng(b.start, lastCellOf(an, b)) + '</div>');
       for (var q = b.fromIndex; q <= b.toIndex; q++) {
         var r = an.rows[q];
         if (!r) continue;
         var len = (r.len > 0) ? r.len : 1;
         var cells = (len > 1)
-          ? ' <span class="cells">(' + pad(r.addr) + '–' + pad(r.addr + len - 1) + ')</span>'
+          ? ' <span class="cells">(' + rng(r.addr, r.addr + len - 1) + ')</span>'
           : '';
         h.push('<div class="row"><span class="a">' + pad(r.addr) +
                '</span><span class="c">' + esc(r.text || '—') + cells + '</span></div>');
@@ -176,8 +185,8 @@
             if (an.rows[k] && an.rows[k].addr === r.addr + 1) shownAs = true;
           }
           if (!shownAs) {
-            h.push('<div class="row addr"><span class="a">' + pad(r.addr + 1) + '–' +
-                   pad(r.addr + len - 1) + '</span><span class="c">адрес перехода</span></div>');
+            h.push('<div class="row addr"><span class="a">' + rng(r.addr + 1, r.addr + len - 1) +
+                   '</span><span class="c">адрес перехода</span></div>');
           }
         }
       }
@@ -195,6 +204,7 @@
   function render() {
     var r = A.parse(ta.value, { fixAddr: cb.checked });
     last = null;
+    lastMap = null;
 
     modehint.textContent = cb.checked
       ? 'Режим «как в журнале»: после перехода читается один адрес. Если нужна запись двумя ячейками — снимите галочку.'
@@ -247,7 +257,11 @@
 
     if (view === 'map') {
       var box = document.getElementById('mapBox');
-      if (box) MV.render(box, an, { width: (out.clientWidth || 340) - 10 });
+      if (box) {
+        /* Результат держим: текст для чата берётся отсюда же, поэтому
+           он всегда совпадает со схемой и не может отстать. */
+        lastMap = MV.render(box, an, { width: (out.clientWidth || 340) - 10 });
+      }
     }
   }
 
@@ -269,7 +283,14 @@
 
   mmBtn.onclick = function () {
     if (!last) { mmBox.innerHTML = '<div class="msg">Сначала введите программу.</div>'; return; }
-    var text = (AN.mermaid ? AN.mermaid(last) : MV.mermaid(last));
+
+    /* Только MKMap.mermaid: он строится тем же layout(), что и схема.
+       MKAnalyze.mermaid здесь не используется — раньше из-за него
+       в текст попадали диапазоны «00–00» и «05–05». */
+    var text = '';
+    if (lastMap && lastMap.mermaid) text = lastMap.mermaid;
+    else if (MV && MV.mermaid) text = MV.mermaid(last);
+
     var ok = false;
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
