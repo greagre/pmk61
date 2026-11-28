@@ -3,6 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
 <title>pmk61 · карта программы — блок-схема и листинг</title>
 <style>
   * { box-sizing: border-box; }
@@ -105,17 +108,43 @@
 </div>
 
 <div class="foot">
-  Версия карты: <span class="ver" id="mvver">?</span> ·
-  Открывать со <code>?v=10</code>, иначе браузер покажет старую версию из кэша.
+  Версия карты: <span class="ver" id="mvver">загружаю…</span> ·
+  файлы запрошены с меткой <code id="mvstamp">…</code>.
 </div>
 
-<script src="core.js?v=14"></script>
-<script src="disasm61.js?v=8"></script>
-<script src="analyze61.js?v=2"></script>
-<script src="codes-addr.js?v=3"></script>
-<script src="map-view.js?v=7"></script>
 <script>
+/* Загрузка модулей без ручных номеров версии.
+   Каждое открытие страницы — новый адрес для каждого файла,
+   поэтому браузер не может отдать старую копию из кэша.
+   Страницу можно открывать как обычно, без ?v= в адресе. */
 (function () {
+  'use strict';
+  var FILES = ['core.js', 'disasm61.js', 'analyze61.js', 'codes-addr.js', 'map-view.js'];
+  var stamp = String(Date.now());
+  window.__pmStamp = stamp;
+
+  function load(done) {
+    var i = 0;
+    (function next() {
+      if (i >= FILES.length) { done(); return; }
+      var s = document.createElement('script');
+      s.src = FILES[i++] + '?t=' + stamp;
+      s.onload = next;
+      s.onerror = next;      /* отсутствие файла не должно вешать страницу */
+      document.head.appendChild(s);
+    })();
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    load(function () {
+      if (typeof window.__pmStart === 'function') window.__pmStart();
+    });
+  });
+})();
+</script>
+
+<script>
+window.__pmStart = function () {
   'use strict';
 
   var A = window.MKCodeAddr;
@@ -133,10 +162,20 @@
   var mmBtn = document.getElementById('mmBtn');
   var mmBox = document.getElementById('mmBox');
   var mvver = document.getElementById('mvver');
+  var mvstamp = document.getElementById('mvstamp');
 
-  /* Показываем, какой именно файл модуля загрузил браузер:
-     если тут не 7 — значит работает старая копия. */
-  mvver.textContent = (MV && MV.version) ? String(MV.version) : 'не загрузился';
+  if (mvstamp) mvstamp.textContent = window.__pmStamp || '—';
+
+  /* Версия берётся из загруженного файла, а не пишется руками:
+     если модуль обновился, подвал покажет новое число сам. */
+  mvver.textContent = (MV && MV.version) ? String(MV.version) : 'модуль не загрузился';
+
+  if (!A || !AN || !MV) {
+    out.innerHTML = '<div class="warn">Не загрузились модули: ' +
+      [A ? '' : 'codes-addr.js', AN ? '' : 'analyze61.js', MV ? '' : 'map-view.js']
+        .filter(Boolean).join(', ') + '</div>';
+    return;
+  }
 
   /* Примеры записаны «по-журнальному»: адрес перехода — одно число.
      Коды сверены с core.js и codes-aliases.js:
@@ -151,8 +190,8 @@
   };
 
   var view = 'map';
-  var last = null;      /* анализ последнего ввода */
-  var lastMap = null;   /* то, что вернул MKMap.render: { areas, mermaid } */
+  var last = null;
+  var lastMap = null;
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -165,7 +204,6 @@
     return n < 10 ? '0' + n : String(n);
   }
 
-  /* диапазон адресов: для одной ячейки — просто 00 */
   function rng(a, b) {
     if (MV && MV.rng) return MV.rng(a, b);
     var x = Number(a) | 0;
@@ -178,8 +216,6 @@
     return b.end;
   }
 
-  /* подпись перехода — из текста строки, а не из ed.name:
-     в name встречаются искажённые имена вида «Б∨=0». */
   function jumpLabel(an, ed) {
     if (MV && MV.edgeLabel) return MV.edgeLabel(an, ed, null);
     return ed.name || '';
@@ -282,8 +318,6 @@
     if (view === 'map') {
       var box = document.getElementById('mapBox');
       if (box) {
-        /* Результат держим: текст для чата берётся отсюда же, поэтому
-           он всегда совпадает со схемой и не может отстать. */
         lastMap = MV.render(box, an, { width: (out.clientWidth || 340) - 10 });
       }
     }
@@ -308,9 +342,6 @@
   mmBtn.onclick = function () {
     if (!last) { mmBox.innerHTML = '<div class="msg">Сначала введите программу.</div>'; return; }
 
-    /* Только MKMap.mermaid: он строится тем же layout(), что и схема.
-       MKAnalyze.mermaid здесь не используется — раньше из-за него
-       в текст попадали диапазоны «00–00» и «05–05». */
     var text = '';
     if (lastMap && lastMap.mermaid) text = lastMap.mermaid;
     else if (MV && MV.mermaid) text = MV.mermaid(last);
@@ -329,7 +360,7 @@
 
   ta.value = EX.loop;
   setView('map');
-})();
+};
 </script>
 </body>
 </html>
