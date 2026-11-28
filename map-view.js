@@ -1,4 +1,4 @@
-/* map-view.js v8 — рисование блок-схемы программы МК-61.
+/* map-view.js v9 — рисование блок-схемы программы МК-61.
    Только картинка. Расчёт (участки, переходы, циклы) берёт из analyze61.js:
    an = { size, rows, blocks, edges, loops, warnings }
    rows[i]   = { addr, len, kind, text }
@@ -34,11 +34,17 @@
 
    Что нового в v8:
   14) version: 8 — метка нужна, чтобы отличить свежий файл от копии из
-      кэша браузера. Логика рисования не менялась: подпись стрелки и в v7
-      уже бралась из текста строки-источника (out.name = edgeLabel(...));
-      если на экране «БП0» вместо «F L0», значит загружен файл шестой
-      версии, а не этот. Теперь страница запрашивает файл с меткой
-      времени (?t=...), поэтому кэш такую подмену больше не даёт. */
+      кэша браузера.
+
+   Что нового в v9:
+  15) labelFromText(): подпись ребра собирается ТОЛЬКО из текста строк
+      участка, перебор идёт С НАЧАЛА (служебные строки «адрес перехода»
+      стоят после команды и раньше портили поиск с конца);
+  16) у каждого ребра теперь два поля: name (как раньше) и text (из текста
+      строки); drawOuts и mermaid берут сначала text, затем name;
+  17) на контейнере рисунка ставится data-map-ver="9" — по нему видно,
+      что картинку нарисовал именно этот файл, а не другая копия кода;
+  18) version: 9. */
 (function (global) {
   'use strict';
 
@@ -50,6 +56,7 @@
   var GAP = 32;      /* промежуток между участками */
   var LOOP_W = 96;   /* вынос петли вправо (с запасом под подпись) */
   var MIN_W = 236;   /* минимальная ширина рамки */
+  var VERSION = 9;
 
   function pad2(v) {
     v = String(v);
@@ -171,14 +178,35 @@
     return null;
   }
 
+  /* Подпись ребра ТОЛЬКО из текста строк участка.
+     Перебор идёт С НАЧАЛА: строка команды стоит раньше служебной
+     «адрес перехода», поэтому поиск с конца ранее промахивался.
+     Для «00 F L0 → 05» вернёт ровно «F L0». */
+  function labelFromText(area, target) {
+    var list = (area && area.rows) ? area.rows : [];
+    var i, tt, t, first = null;
+    target = num(target, -1);
+    for (i = 0; i < list.length; i++) {
+      t = rowText(list[i]);
+      tt = jumpTargetOf(t);
+      if (tt === null) continue;
+      if (target >= 0 && tt === target) return shortCommand(t);
+      if (first === null) first = shortCommand(t);
+    }
+    return first;
+  }
+
   /* Подпись перехода. Порядок:
-     1) sourceRow() — последняя строка участка-источника со стрелкой;
-     2) findJumpRow() по всей программе;
-     3) «→ 05» — только цель.
-     Поле name из analyze61 не используется: в нём встречаются
-     искажённые имена вида «Б∨=0» вместо «F x=0». */
+     1) labelFromText() — текст строк участка-источника;
+     2) sourceRow() — последняя строка участка со стрелкой;
+     3) findJumpRow() по всей программе;
+     4) «→ 05» — только цель.
+     Поле name из analyze61 не используется для подписи: в нём встречаются
+     искажённые имена вида «БП0» и «Б∨=0» вместо «F L0» и «F x=0». */
   function edgeLabel(an, e, area) {
     var target = num(e && e.target, -1);
+    var t = labelFromText(area, target);
+    if (t) return t;
     var r = sourceRow(area, e);
     if (!r && e && e.addr !== undefined) {
       var byAddr = rowByAddr(an, num(e.addr, -1));
@@ -186,11 +214,17 @@
     }
     if (!r) r = findJumpRow(an, target, null);
     if (r) {
-      var t = shortCommand(rowText(r));
-      if (t && t !== '\u2014' && t !== '') return t;
+      var s = shortCommand(rowText(r));
+      if (s && s !== '\u2014' && s !== '') return s;
     }
     if (target >= 0) return '\u2192 ' + pad2(target);
     return '\u043f\u0435\u0440\u0435\u0445\u043e\u0434';
+  }
+
+  /* подпись ребра: сначала текст из строки, потом name */
+  function outLabel(out) {
+    if (!out) return '';
+    return String(out.text || out.name || '');
   }
 
   function layout(an) {
@@ -221,10 +255,11 @@
       var back = !!e.back || (f === t);
       e._area = areas[f];
       var label = edgeLabel(an, e, areas[f]);
+      var text = labelFromText(areas[f], num(e.target, -1)) || label;
       if (f === t) {
-        areas[f].loops.push({ name: label, target: num(e.target, areas[f].start) });
+        areas[f].loops.push({ name: label, text: text, target: num(e.target, areas[f].start) });
       } else if (areas[t]) {
-        areas[f].outs.push({ name: label, to: t, back: back });
+        areas[f].outs.push({ name: label, text: text, to: t, back: back });
       }
     }
 
@@ -303,7 +338,7 @@
       }));
       g.appendChild(el('text', {
         x: ax + 6, y: (ay + by) / 2 + 4, 'font-size': 11, fill: opts.loopColor
-      }, '\u21ba ' + area.loops[L].name + ' \u2192 ' + pad2(area.loops[L].target)));
+      }, '\u21ba ' + outLabel(area.loops[L]) + ' \u2192 ' + pad2(area.loops[L].target)));
     }
 
     area._x = x; area._y = y; area._w = w; area._h = h;
@@ -335,7 +370,7 @@
         }));
         svg.appendChild(el('text', {
           x: xm + 4, y: (y1 + y2) / 2 + 4, 'font-size': 11, fill: opts.arrowColor
-        }, (down ? '\u2193 ' : '\u2191 ') + out.name));
+        }, (down ? '\u2193 ' : '\u2191 ') + outLabel(out)));
       }
     }
   }
@@ -352,6 +387,8 @@
 
     container.classList.add('notranslate');
     container.setAttribute('translate', 'no');
+    /* по этому признаку видно, что рисунок сделан именно этим файлом */
+    container.setAttribute('data-map-ver', String(VERSION));
 
     while (container.firstChild) container.removeChild(container.firstChild);
 
@@ -403,12 +440,12 @@
     }
     for (i = 0; i < areas.length; i++) {
       for (k = 0; k < areas[i].loops.length; k++) {
-        var lname = String(areas[i].loops[k].name || '').replace(/"/g, '');
+        var lname = outLabel(areas[i].loops[k]).replace(/"/g, '');
         var ltail = lname ? lname + ' \u2192 ' + pad2(areas[i].loops[k].target) : '\u2192 ' + pad2(areas[i].loops[k].target);
         lines.push('  B' + i + ' -->|' + ltail + '| B' + i);
       }
       for (k = 0; k < areas[i].outs.length; k++) {
-        lines.push('  B' + i + ' -->|' + areas[i].outs[k].name.replace(/"/g, '') + '| B' + areas[i].outs[k].to);
+        lines.push('  B' + i + ' -->|' + outLabel(areas[i].outs[k]).replace(/"/g, '') + '| B' + areas[i].outs[k].to);
       }
     }
     return lines.join('\n');
@@ -419,12 +456,14 @@
     layout: layout,
     mermaid: mermaid,
     edgeLabel: edgeLabel,
+    labelFromText: labelFromText,
+    outLabel: outLabel,
     sourceRow: sourceRow,
     shortCommand: shortCommand,
     jumpTargetOf: jumpTargetOf,
     findJumpRow: findJumpRow,
     lastCell: lastCell,
     rng: rng,
-    version: 8
+    version: VERSION
   };
 })(typeof window !== 'undefined' ? window : this);
