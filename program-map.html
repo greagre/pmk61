@@ -86,6 +86,13 @@
   <label class="lb">Коды программы</label>
   <textarea id="ta" spellcheck="false"></textarea>
 
+  <label class="lb" style="margin-top:9px">Программа из библиотеки</label>
+  <select id="lib">
+    <option value="">— читаю список —</option>
+  </select>
+  <div class="hint">Встроенные примеры и «Мои» программы из памяти браузера —
+    тот же список, что в калькуляторе на кнопке «Библиотека».</div>
+
   <label class="lb" style="margin-top:9px">Готовый пример</label>
   <select id="ex">
     <option value="loop">Вечный цикл (01 02 51 0)</option>
@@ -116,6 +123,7 @@
 
 <div class="foot">
   Версия карты: <span class="ver" id="mvver">загружаю…</span> ·
+  программ в списке: <span id="mvlib">…</span> ·
   <span id="mvmode">…</span>.
 </div>
 
@@ -128,7 +136,7 @@
    браузеров ищет как отдельный файл и не находит. */
 (function () {
   'use strict';
-  var FILES = ['core.js', 'disasm61.js', 'analyze61.js', 'codes-addr.js', 'map-view.js'];
+  var FILES = ['core.js', 'disasm61.js', 'analyze61.js', 'codes-addr.js', 'shelf.js', 'map-view.js'];
   var stamp = String(Date.now());
   var LOCAL = (location.protocol === 'file:');
   window.__pmStamp = stamp;
@@ -164,6 +172,7 @@ window.__pmStart = function () {
 
   var ta = document.getElementById('ta');
   var ex = document.getElementById('ex');
+  var lib = document.getElementById('lib');
   var cb = document.getElementById('fix');
   var out = document.getElementById('out');
   var vhint = document.getElementById('vhint');
@@ -173,6 +182,7 @@ window.__pmStart = function () {
   var mmBtn = document.getElementById('mmBtn');
   var mmBox = document.getElementById('mmBox');
   var mvver = document.getElementById('mvver');
+  var mvlib = document.getElementById('mvlib');
   var mvmode = document.getElementById('mvmode');
 
   if (mvmode) {
@@ -189,6 +199,7 @@ window.__pmStart = function () {
     out.innerHTML = '<div class="warn">Не загрузились модули: ' +
       [A ? '' : 'codes-addr.js', AN ? '' : 'analyze61.js', MV ? '' : 'map-view.js']
         .filter(Boolean).join(', ') + '</div>';
+    if (mvlib) mvlib.textContent = '—';
     return;
   }
 
@@ -234,6 +245,85 @@ window.__pmStart = function () {
   function jumpLabel(an, ed) {
     if (MV && MV.edgeLabel) return MV.edgeLabel(an, ed, null);
     return ed.name || '';
+  }
+
+  /* ---------- список программ ----------
+     Источник тот же, что у библиотеки в калькуляторе:
+       • встроенные примеры — из shelf.js (window.MKSHELF.builtin);
+       • «Мои» — из localStorage по ключу 'pmk61/library'.
+     Запись библиотеки: { id, name, prog, data, asm, savedAt }.
+     prog бывает плоским списком кодов или парами [код, адрес] —
+     приводим к плоскому и обрезаем хвост из пустых шагов (К НОП, 0x54). */
+  var NOP = 0x54;
+  var LIB_KEY = 'pmk61/library';
+
+  function toFlat(prog) {
+    var a = [];
+    if (!Array.isArray(prog)) return a;
+    for (var i = 0; i < prog.length; i++) {
+      var v = prog[i];
+      if (Array.isArray(v)) a.push(Number(v[0]) | 0);
+      else a.push(Number(v) | 0);
+    }
+    var end = a.length;
+    while (end > 0 && (a[end - 1] & 255) === NOP) end--;
+    return a.slice(0, end);
+  }
+
+  function readLib() {
+    var list = [];
+    var b = window.MKSHELF && window.MKSHELF.builtin;
+    if (Array.isArray(b)) {
+      for (var i = 0; i < b.length; i++) {
+        list.push({
+          id: 'b:' + i,
+          kind: 'b',
+          name: b[i].title || ('Встроенная ' + (i + 1)),
+          note: b[i].check || '',
+          prog: b[i].prog
+        });
+      }
+    }
+    try {
+      var raw = localStorage.getItem(LIB_KEY);
+      var arr = raw ? JSON.parse(raw) : [];
+      if (Array.isArray(arr)) {
+        for (var k = 0; k < arr.length; k++) {
+          list.push({
+            id: 'm:' + k,
+            kind: 'm',
+            name: (arr[k] && arr[k].name) || ('Программа ' + (k + 1)),
+            note: '',
+            prog: arr[k] && arr[k].prog
+          });
+        }
+      }
+    } catch (e) { /* localStorage закрыт — список останется только из встроенных */ }
+    return list;
+  }
+
+  function fillLib() {
+    var list = readLib();
+    var bi = [], mi = [], i;
+    for (i = 0; i < list.length; i++) (list[i].kind === 'b' ? bi : mi).push(list[i]);
+
+    var html = '<option value="">— не выбрано —</option>';
+    if (bi.length) {
+      html += '<optgroup label="Встроенные · ' + bi.length + '">';
+      for (i = 0; i < bi.length; i++) {
+        html += '<option value="' + bi[i].id + '">' + esc(bi[i].name) + '</option>';
+      }
+      html += '</optgroup>';
+    }
+    if (mi.length) {
+      html += '<optgroup label="Мои · ' + mi.length + '">';
+      for (i = 0; i < mi.length; i++) {
+        html += '<option value="' + mi[i].id + '">' + esc(mi[i].name) + '</option>';
+      }
+      html += '</optgroup>';
+    }
+    if (lib) lib.innerHTML = html;
+    return list.length;
   }
 
   /* ---------- параметры адреса ----------
@@ -307,7 +397,7 @@ window.__pmStart = function () {
     }
 
     if (!r.bytes.length) {
-      out.innerHTML = html + '<div class="msg">Нет кодов — введите байты через пробел, например <code>01 02 51 0</code>.</div>';
+      out.innerHTML = html + '<div class="msg">Нет кодов — выберите программу из списка выше или введите байты через пробел, например <code>01 02 51 0</code>.</div>';
       return;
     }
 
@@ -366,7 +456,35 @@ window.__pmStart = function () {
   bList.onclick = function () { setView('list'); };
   ta.oninput = render;
   cb.onchange = render;
-  ex.onchange = function () { ta.value = EX[ex.value]; render(); };
+  ex.onchange = function () {
+    if (lib) lib.value = '';
+    ta.value = EX[ex.value];
+    render();
+  };
+
+  /* выбор программы из библиотеки: коды уже полные (адрес — две ячейки),
+     поэтому «журнальный» разворот здесь только испортил бы разбор */
+  if (lib) {
+    lib.onchange = function () {
+      if (!lib.value) return;
+      var list = readLib();
+      var it = null;
+      for (var i = 0; i < list.length; i++) if (list[i].id === lib.value) it = list[i];
+      if (!it) return;
+
+      var codes = toFlat(it.prog);
+      if (!codes.length) {
+        out.innerHTML = '<div class="bad">У записи «' + esc(it.name) +
+          '» нет кодов — сохранён только текст ассемблера. ' +
+          'Соберите её на вкладке «Код» в калькуляторе и сохраните снова.</div>';
+        return;
+      }
+
+      ta.value = codes.join(' ');
+      cb.checked = false;
+      render();
+    };
+  }
 
   mmBtn.onclick = function () {
     if (!last) { mmBox.innerHTML = '<div class="msg">Сначала введите программу.</div>'; return; }
@@ -387,12 +505,16 @@ window.__pmStart = function () {
       'Вставьте в чат Honer AI — он нарисует граф картинкой.</div>';
   };
 
-  /* ---------- старт: пример, затем адрес ---------- */
+  /* ---------- старт: пример, затем список, затем адрес ---------- */
   ta.value = EX.loop;
+
+  var libCount = fillLib();
+  if (mvlib) mvlib.textContent = libCount ? String(libCount) : 'нет доступа к памяти';
 
   var qcode = query('code');
   var qfix = query('fix');
   var qview = query('view');
+  var qlib = query('lib');
 
   if (qcode) {
     ta.value = qcode;
@@ -405,6 +527,9 @@ window.__pmStart = function () {
       qcode.trim().split(/\s+/).filter(Boolean).length + ' яч. ' +
       '<a href="index.html">вернуться</a>';
     ta.parentNode.insertBefore(note, ta);
+  } else if (qlib && lib) {
+    lib.value = qlib;
+    lib.onchange();
   }
 
   setView(qview === 'list' ? 'list' : 'map');
