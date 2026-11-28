@@ -78,10 +78,10 @@
 
   <label class="lb" style="margin-top:9px">Готовый пример</label>
   <select id="ex">
-    <option value="loop">Вечный цикл</option>
-    <option value="cond">Ветвление: если X ≥ 0 — в обход (5A)</option>
-    <option value="zero">Ветвление: если X = 0 — в обход (57)</option>
-    <option value="fl0">Как в журнале: FL0 03 одним числом</option>
+    <option value="loop">Вечный цикл (01 02 51 0)</option>
+    <option value="ne">Ветвление: если X ≠ 0 — в обход (57 · F x≠0)</option>
+    <option value="eq">Ветвление: если X = 0 — в обход (5E · F x=0)</option>
+    <option value="cnt">Счётчик L0: повторить (5D · F L0)</option>
   </select>
 
   <label class="chk">
@@ -106,14 +106,14 @@
 
 <div class="foot">
   Версия карты: <span class="ver" id="mvver">?</span> ·
-  Открывать со <code>?v=7</code>, иначе браузер покажет старую версию из кэша.
+  Открывать со <code>?v=8</code>, иначе браузер покажет старую версию из кэша.
 </div>
 
 <script src="core.js?v=14"></script>
 <script src="disasm61.js?v=8"></script>
 <script src="analyze61.js?v=2"></script>
 <script src="codes-addr.js?v=3"></script>
-<script src="map-view.js?v=5"></script>
+<script src="map-view.js?v=6"></script>
 <script>
 (function () {
   'use strict';
@@ -135,15 +135,19 @@
   var mvver = document.getElementById('mvver');
 
   /* Показываем, какой именно файл модуля загрузил браузер:
-     если тут не 5 — значит работает старая копия из кэша. */
+     если тут не 6 — значит работает старая копия из кэша. */
   mvver.textContent = (MV && MV.version) ? String(MV.version) : 'не загрузился';
 
-  /* Примеры записаны «по-журнальному»: адрес перехода — одно число. */
+  /* Примеры записаны «по-журнальному»: адрес перехода — одно число.
+     Коды сверены с core.js и codes-aliases.js:
+       57 = F x≠0 (переход, если X не ноль)
+       5E = F x=0 (переход, если X равен нулю)
+       5D = F L0 (счётчик L0) */
   var EX = {
     loop: '01 02 51 0',
-    cond: '5A 06 01 02 03 50',
-    zero: '57 06 01 02 03 50',
-    fl0:  '5E 05 01 02 51 0'
+    ne:   '57 06 01 02 03 50',
+    eq:   '5E 06 01 02 03 50',
+    cnt:  '5D 05 01 02 51 0'
   };
 
   var view = 'map';
@@ -202,11 +206,17 @@
           }
         }
       }
+      /* подпись перехода — тоже из текста строки, а не из ed.name:
+         в name встречаются искажённые имена вида «Б∨=0». */
       for (var e = 0; e < an.edges.length; e++) {
         var ed = an.edges[e];
         if (ed.from !== b.n) continue;
+        var lab = ed.name;
+        if (MV && MV.sourceRow) {
+          var sr = MV.sourceRow(an.blocks ? null : null, null); /* заглушка не используется */
+        }
         h.push('<div class="jump' + (ed.back ? ' back' : '') + '">' +
-               (ed.back ? '↺ назад на ' : '→ на ') + pad(ed.target) + ' · ' + esc(ed.name) + '</div>');
+               (ed.back ? '↺ назад на ' : '→ на ') + pad(ed.target) + ' · ' + esc(lab) + '</div>');
       }
       h.push('</div>');
     }
