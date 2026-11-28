@@ -1,4 +1,4 @@
-/* map-view.js v4 — рисование блок-схемы программы МК-61.
+/* map-view.js v5 — рисование блок-схемы программы МК-61.
    Только картинка. Расчёт (участки, переходы, циклы) берёт из analyze61.js:
    an = { size, rows, blocks, edges, loops, warnings }
    rows[i]   = { addr, len, kind, text }
@@ -9,17 +9,21 @@
    последней строки: участок с БП на адресе 02 подписывается 00–04.
 
    Что нового в v3:
-   1) подпись на стрелке берётся из ТЕКСТА строки («F x=0»), а не из name —
-      иначе искажённые имена вида «Б∨=0» попадали прямо на схему;
-   2) mermaid собирается тем же layout(), что и картинка, поэтому диапазоны
-      в тексте и в рамках совпадают всегда;
-   3) render() возвращает готовый текст mermaid — странице больше не нужно
-      собирать его отдельным проходом, и он не может отстать от схемы;
+   1) подпись на стрелке берётся из ТЕКСТА строки, а не из name;
+   2) mermaid собирается тем же layout(), что и картинка;
+   3) render() возвращает готовый текст mermaid;
    4) справа оставлен запас под длинную подпись петли.
 
    Что нового в v4:
-   5) участок из одной ячейки подписывается «00», а не «00–00» — и на схеме,
-      и в тексте mermaid. */
+   5) участок из одной ячейки подписывается «00», а не «00–00».
+
+   Что нового в v5:
+   6) строка-источник перехода ищется ТРЕМЯ способами: по addr, по цели
+      внутри участка и по цели во всей программе. Раньше при несовпадении
+      addr подпись падала на name из анализа, а там встречаются искажённые
+      имена вида «Б∨=0» вместо «F x=0»;
+   7) version: 5 — видно в подвале страницы, чтобы больше не гадать,
+      какой файл реально загрузил браузер. */
 (function (global) {
   'use strict';
 
@@ -110,18 +114,45 @@
     return t.replace(/\s+/g, ' ').trim();
   }
 
-  /* Подпись перехода: сначала текст строки-источника, потом name из analyze61.
-     Это главная защита от искажённых имён вроде «Б∨=0». */
-  function edgeLabel(an, e, area) {
-    var r = rowByAddr(an, num(e && e.addr, -1));
-    if (!r && area && area.rows) {
-      for (var i = 0; i < area.rows.length; i++) {
-        if (String(rowText(area.rows[i])).indexOf('\u2192') >= 0) { r = area.rows[i]; break; }
-      }
+  /* цель перехода из текста строки: «F x=0 → 05» → 5, «БП → 00» → 0 */
+  function jumpTargetOf(text) {
+    var t = String(text === undefined || text === null ? '' : text);
+    var i = t.indexOf('\u2192');
+    if (i < 0) return null;
+    var m = t.slice(i + 1).match(/-?\d+/);
+    if (!m) return null;
+    var n = Number(m[0]);
+    return isNaN(n) ? null : n;
+  }
+
+  /* строка, из которой выходит переход с такой целью */
+  function findJumpRow(an, target, area) {
+    var list = (area && area.rows) ? area.rows : rowsOf(an);
+    var i, tt;
+    for (i = 0; i < list.length; i++) {
+      tt = jumpTargetOf(rowText(list[i]));
+      if (tt === null) continue;
+      if (target < 0 || tt === target) return list[i];
     }
+    if (list !== rowsOf(an)) return findJumpRow(an, target, null);
+    return null;
+  }
+
+  /* Подпись перехода. Порядок поиска:
+     1) строка по адресу источника (если analyze61 дал верный addr);
+     2) строка внутри участка-источника с нужной целью;
+     3) строка во всей программе с нужной целью;
+     4) name из analyze61; 5) слово «переход».
+     Именно шаги 2–3 спасают от искажённых имён вида «Б∨=0». */
+  function edgeLabel(an, e) {
+    var target = num(e && e.target, -1);
+    var r = rowByAddr(an, num(e && e.addr, -1));
+    if (r && jumpTargetOf(rowText(r)) === null) r = null;
+    if (!r) r = findJumpRow(an, target, e && e._area);
+    if (!r) r = findJumpRow(an, target, null);
     if (r) {
       var t = shortCommand(rowText(r));
-      if (t && t !== '\u2014') return t;
+      if (t && t !== '\u2014' && t !== '') return t;
     }
     var n = String((e && e.name) || '').replace(/\s+/g, ' ').trim();
     return n || '\u043f\u0435\u0440\u0435\u0445\u043e\u0434';
@@ -153,7 +184,8 @@
       var t = num(e.to, NaN);
       if (!areas[f]) continue;
       var back = !!e.back || (f === t);
-      var label = edgeLabel(an, e, areas[f]);
+      e._area = areas[f];
+      var label = edgeLabel(an, e);
       if (f === t) {
         areas[f].loops.push({ name: label, target: num(e.target, areas[f].start) });
       } else if (areas[t]) {
@@ -345,8 +377,10 @@
     mermaid: mermaid,
     edgeLabel: edgeLabel,
     shortCommand: shortCommand,
+    jumpTargetOf: jumpTargetOf,
+    findJumpRow: findJumpRow,
     lastCell: lastCell,
     rng: rng,
-    version: 4
+    version: 5
   };
 })(typeof window !== 'undefined' ? window : this);
