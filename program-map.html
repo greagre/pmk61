@@ -21,6 +21,9 @@
              resize: vertical; background: #fbfcfd; color: #1c1f24; }
   select { font-size: 14px; padding: 7px 9px; border: 1px solid #cfd4dc;
            border-radius: 9px; background: #fff; width: 100%; }
+  .librow { display: flex; gap: 6px; align-items: stretch; }
+  .librow select { flex: 1; min-width: 0; }
+  .librow .btn2 { flex: 0 0 auto; padding: 6px 12px; font-size: 16px; line-height: 1; }
   .views { display: flex; gap: 8px; margin: 10px 0 4px; }
   .views button { flex: 1; font-size: 14px; padding: 10px 8px; border-radius: 10px;
                   border: 1px solid #cfd4dc; background: #fff; color: #1c1f24;
@@ -32,6 +35,10 @@
   .chk input { margin-top: 2px; }
   .sum { font-size: 13px; font-weight: 600; padding: 8px 10px; border-radius: 9px;
          background: #eef2fb; color: #24468f; margin-bottom: 10px; }
+  .codes { font-size: 12px; padding: 8px 10px; border-radius: 9px; background: #f2f4f7;
+           color: #3b4048; margin-bottom: 10px; line-height: 1.5; word-break: break-word; }
+  .codes b { font-family: ui-monospace, Menlo, Consolas, monospace; color: #1c1f24;
+             font-weight: 700; }
   .msg { font-size: 13px; color: #6b7280; padding: 10px; }
   .fix { font-size: 12px; padding: 8px 10px; border-radius: 9px; background: #fff5e6;
          color: #8a5a05; margin-bottom: 10px; line-height: 1.45; }
@@ -87,14 +94,18 @@
   <textarea id="ta" spellcheck="false"></textarea>
 
   <label class="lb" style="margin-top:9px">Программа из библиотеки</label>
-  <select id="lib">
-    <option value="">— читаю список —</option>
-  </select>
-  <div class="hint">Встроенные примеры и «Мои» программы из памяти браузера —
+  <div class="librow">
+    <select id="lib">
+      <option value="">— читаю список —</option>
+    </select>
+    <button class="btn2" id="libR" title="Перечитать список">&#8635;</button>
+  </div>
+  <div class="hint" id="libhint">Встроенные примеры и «Мои» программы из памяти браузера —
     тот же список, что в калькуляторе на кнопке «Библиотека».</div>
 
   <label class="lb" style="margin-top:9px">Готовый пример</label>
   <select id="ex">
+    <option value="">— не выбрано —</option>
     <option value="loop">Вечный цикл (01 02 51 0)</option>
     <option value="ne">Ветвление: если X ≠ 0 — в обход (57 · F x≠0)</option>
     <option value="eq">Ветвление: если X = 0 — в обход (5E · F x=0)</option>
@@ -122,7 +133,8 @@
 </div>
 
 <div class="foot">
-  Версия карты: <span class="ver" id="mvver">загружаю…</span> ·
+  Версия страницы: <span class="ver">5</span> ·
+  версия карты: <span class="ver" id="mvver">загружаю…</span> ·
   программ в списке: <span id="mvlib">…</span> ·
   <span id="mvmode">…</span>.
 </div>
@@ -173,6 +185,8 @@ window.__pmStart = function () {
   var ta = document.getElementById('ta');
   var ex = document.getElementById('ex');
   var lib = document.getElementById('lib');
+  var libR = document.getElementById('libR');
+  var libhint = document.getElementById('libhint');
   var cb = document.getElementById('fix');
   var out = document.getElementById('out');
   var vhint = document.getElementById('vhint');
@@ -218,6 +232,7 @@ window.__pmStart = function () {
   var view = 'map';
   var last = null;
   var lastMap = null;
+  var srcName = 'пример';
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -247,13 +262,45 @@ window.__pmStart = function () {
     return ed.name || '';
   }
 
+  /* Коды в шестнадцатеричном виде — так их видно на вкладке «Код»
+     в калькуляторе. Нужны, чтобы разбор можно было сверить с памятью:
+     если здесь 5E, а в листинге «ln» — виноват декодер, а не программа. */
+  function hexOf(bytes, max) {
+    var a = Array.isArray(bytes) ? bytes : [];
+    var lim = max || a.length;
+    var n = Math.min(a.length, lim);
+    var out2 = [];
+    for (var i = 0; i < n; i++) {
+      var v = (Number(a[i]) | 0) & 255;
+      out2.push((v < 16 ? '0' : '') + v.toString(16).toUpperCase());
+    }
+    var s = out2.join(' ');
+    if (a.length > n) s += ' … (всего ' + a.length + ')';
+    return s;
+  }
+
+  function two(n) { return n < 10 ? '0' + n : String(n); }
+
+  function fmtTime(ts) {
+    var t = Number(ts);
+    if (!t || isNaN(t)) return '';
+    var d = new Date(t);
+    if (isNaN(d.getTime())) return '';
+    return two(d.getDate()) + '.' + two(d.getMonth() + 1) + ' ' +
+           two(d.getHours()) + ':' + two(d.getMinutes());
+  }
+
   /* ---------- список программ ----------
      Источник тот же, что у библиотеки в калькуляторе:
        • встроенные примеры — из shelf.js (window.MKSHELF.builtin);
        • «Мои» — из localStorage по ключу 'pmk61/library'.
      Запись библиотеки: { id, name, prog, data, asm, savedAt }.
      prog бывает плоским списком кодов или парами [код, адрес] —
-     приводим к плоскому и обрезаем хвост из пустых шагов (К НОП, 0x54). */
+     приводим к плоскому и обрезаем хвост из пустых шагов (К НОП, 0x54).
+
+     Список НЕ фиксирован: библиотека пополняется, поэтому он
+     перечитывается по кнопке ⟳, при возврате на страницу и при
+     изменении localStorage в другой вкладке. */
   var NOP = 0x54;
   var LIB_KEY = 'pmk61/library';
 
@@ -289,12 +336,18 @@ window.__pmStart = function () {
       var arr = raw ? JSON.parse(raw) : [];
       if (Array.isArray(arr)) {
         for (var k = 0; k < arr.length; k++) {
+          var rec = arr[k] || {};
+          var nm = rec.name || ('Программа ' + (k + 1));
+          var tm = fmtTime(rec.savedAt);
           list.push({
-            id: 'm:' + k,
+            /* метка по своему id записи, если он есть: номер в списке
+               съезжает, когда библиотека пополняется */
+            id: 'm:' + (rec.id != null && rec.id !== '' ? rec.id : '#' + k),
             kind: 'm',
-            name: (arr[k] && arr[k].name) || ('Программа ' + (k + 1)),
+            /* время в названии — чтобы две «Площади круга» не путались */
+            name: tm ? nm + ' · ' + tm : nm,
             note: '',
-            prog: arr[k] && arr[k].prog
+            prog: rec.prog
           });
         }
       }
@@ -322,14 +375,39 @@ window.__pmStart = function () {
       }
       html += '</optgroup>';
     }
-    if (lib) lib.innerHTML = html;
-    return list.length;
+    if (lib) {
+      var keep = lib.value;
+      lib.innerHTML = html;
+      if (keep) {
+        lib.value = keep;
+        if (lib.value !== keep) lib.value = '';
+      }
+    }
+    return { all: list.length, bi: bi.length, mi: mi.length };
+  }
+
+  function updateLibInfo() {
+    var now = new Date();
+    var t = two(now.getHours()) + ':' + two(now.getMinutes());
+    var info = fillLib();
+    if (libhint) {
+      if (!info.all) {
+        libhint.textContent = 'нет доступа к памяти браузера (так бывает при открытии ' +
+          'файлом) — остаются только встроенные и коды вручную';
+      } else {
+        libhint.textContent = 'Встроенных ' + info.bi + ' · моих ' + info.mi +
+          ' · обновлено ' + t + '. Список живой: ⟳ перечитывает библиотеку.';
+      }
+    }
+    if (mvlib) mvlib.textContent = info.all ? String(info.all) : 'нет доступа к памяти';
+    return info;
   }
 
   /* ---------- параметры адреса ----------
      ?code=01 20 54 00     — коды из калькулятора (уже полные, два байта адреса)
      ?view=list            — сразу листинг
      ?fix=1 / ?fix=0       — «как в журнале» / строгий режим
+     ?lib=b:0 / m:12       — сразу программа из библиотеки
      Код из адреса важнее готового примера. */
   function query(name) {
     try {
@@ -417,6 +495,10 @@ window.__pmStart = function () {
             ' · переходов ' + an.edges.length + ' · циклов ' + an.loops.length +
             ' · замечаний ' + an.warnings.length + '</div>';
 
+    /* Что именно попало в разбор — в том же виде, что на вкладке «Код». */
+    html += '<div class="codes">коды (hex): <b>' + esc(hexOf(r.bytes, 24)) +
+            '</b><br>источник: ' + esc(srcName) + '</div>';
+
     if (an.warnings.length) {
       var w = [];
       for (var j = 0; j < an.warnings.length; j++) {
@@ -452,39 +534,69 @@ window.__pmStart = function () {
     render();
   }
 
+  /* Выбор программы из библиотеки. Коды в библиотеке уже полные
+     (адрес — две ячейки), поэтому «журнальный» разворот снимается. */
+  function pickLib(id) {
+    var list = readLib();
+    var it = null;
+    for (var i = 0; i < list.length; i++) if (list[i].id === id) it = list[i];
+    if (!it) return false;
+
+    var codes = toFlat(it.prog);
+    if (!codes.length) {
+      out.innerHTML = '<div class="bad">У записи «' + esc(it.name) +
+        '» нет кодов — сохранён только текст ассемблера. ' +
+        'Соберите её на вкладке «Код» в калькуляторе и сохраните снова.</div>';
+      srcName = 'библиотека: ' + it.name;
+      return true;
+    }
+
+    ta.value = codes.join(' ');
+    cb.checked = false;
+    if (ex) ex.value = '';                 /* готовый пример сбрасывается */
+    srcName = 'библиотека: ' + it.name + ' · ' + codes.length + ' яч. · ' +
+              hexOf(codes, 8);
+    render();
+    return true;
+  }
+
   bMap.onclick = function () { setView('map'); };
   bList.onclick = function () { setView('list'); };
-  ta.oninput = render;
+  ta.oninput = function () { srcName = 'введено вручную'; render(); };
   cb.onchange = render;
-  ex.onchange = function () {
-    if (lib) lib.value = '';
-    ta.value = EX[ex.value];
-    render();
-  };
 
-  /* выбор программы из библиотеки: коды уже полные (адрес — две ячейки),
-     поэтому «журнальный» разворот здесь только испортил бы разбор */
-  if (lib) {
-    lib.onchange = function () {
-      if (!lib.value) return;
-      var list = readLib();
-      var it = null;
-      for (var i = 0; i < list.length; i++) if (list[i].id === lib.value) it = list[i];
-      if (!it) return;
-
-      var codes = toFlat(it.prog);
-      if (!codes.length) {
-        out.innerHTML = '<div class="bad">У записи «' + esc(it.name) +
-          '» нет кодов — сохранён только текст ассемблера. ' +
-          'Соберите её на вкладке «Код» в калькуляторе и сохраните снова.</div>';
-        return;
-      }
-
-      ta.value = codes.join(' ');
-      cb.checked = false;
+  if (ex) {
+    ex.onchange = function () {
+      if (!ex.value) return;
+      if (lib) lib.value = '';
+      srcName = 'пример: ' + ex.options[ex.selectedIndex].text;
+      ta.value = EX[ex.value];
       render();
     };
   }
+
+  if (lib) {
+    lib.onchange = function () {
+      if (!lib.value) return;
+      pickLib(lib.value);
+    };
+  }
+
+  if (libR) {
+    libR.onclick = function () {
+      updateLibInfo();
+      /* если выбранная программа осталась — пересобрать её свежими кодами */
+      if (lib && lib.value) pickLib(lib.value);
+    };
+  }
+
+  /* список живой: библиотека пополняется из калькулятора */
+  window.addEventListener('storage', function (e) {
+    if (!e || e.key === LIB_KEY || e.key === null) updateLibInfo();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) updateLibInfo();
+  });
 
   mmBtn.onclick = function () {
     if (!last) { mmBox.innerHTML = '<div class="msg">Сначала введите программу.</div>'; return; }
@@ -507,9 +619,9 @@ window.__pmStart = function () {
 
   /* ---------- старт: пример, затем список, затем адрес ---------- */
   ta.value = EX.loop;
+  if (ex) ex.value = 'loop';
 
-  var libCount = fillLib();
-  if (mvlib) mvlib.textContent = libCount ? String(libCount) : 'нет доступа к памяти';
+  updateLibInfo();
 
   var qcode = query('code');
   var qfix = query('fix');
@@ -521,6 +633,9 @@ window.__pmStart = function () {
     /* Коды из калькулятора всегда записаны полностью (5E 00 03),
        поэтому «журнальный» разворот адреса здесь только испортил бы разбор. */
     cb.checked = (qfix === '1');
+    if (ex) ex.value = '';
+    srcName = 'калькулятор · ' +
+      qcode.trim().split(/\s+/).filter(Boolean).length + ' яч.';
     var note = document.createElement('div');
     note.className = 'src';
     note.innerHTML = 'Программа взята из калькулятора — ' +
@@ -529,7 +644,7 @@ window.__pmStart = function () {
     ta.parentNode.insertBefore(note, ta);
   } else if (qlib && lib) {
     lib.value = qlib;
-    lib.onchange();
+    if (!pickLib(qlib)) lib.value = '';
   }
 
   setView(qview === 'list' ? 'list' : 'map');
