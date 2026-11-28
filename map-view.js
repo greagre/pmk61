@@ -1,4 +1,4 @@
-/* map-view.js v11 — рисование блок-схемы программы МК-61.
+/* map-view.js v12 — рисование блок-схемы программы МК-61.
    Только картинка. Расчёт (участки, переходы, циклы) берёт из analyze61.js:
    an = { size, rows, blocks, edges, loops, warnings }
    rows[i]   = { addr, len, kind, text }
@@ -8,71 +8,40 @@
    Границы участка считаются по ПОСЛЕДНЕЙ ЗАНЯТОЙ ячейке, а не по адресу
    последней строки: участок с БП на адресе 02 подписывается 00–04.
 
-   Что нового в v3:
-   1) подпись на стрелке берётся из ТЕКСТА строки, а не из name;
-   2) mermaid собирается тем же layout(), что и картинка;
-   3) render() возвращает готовый текст mermaid;
-   4) справа оставлен запас под длинную подпись петли.
+   История:
+   v3  подпись стрелки из текста строки; mermaid из того же layout().
+   v4  участок из одной ячейки подписывается «06», а не «06–06».
+   v5  строка-источник перехода ищется по addr, по цели в участке, по цели
+       во всей программе.
+   v6  поле name из analyze61 не используется для подписи.
+   v7  схема помечена translate="no"; петля подписана командой.
+   v8  метка времени в запросе файла — против кэша браузера.
+   v9  labelFromText(): просмотр строк участка С НАЧАЛА; подпись берётся
+       только из текста, name на экран не попадает.
+   v10 прямые и обратные переходы разведены по колонкам COL_DOWN/COL_UP
+       (подписи «F L0» и «БП» накладывались друг на друга и читались
+       как «БП0»).
+   v11 пунктирные связи «дальше» к следующему участку; у обратного
+       перехода подписывается цель: «БП → 00».
+   v12 УБРАНА подложка под подписями: белый прямоугольник был шире текста
+       и накрывал соседнюю подпись, из-за чего текст выглядел выцветшим.
+       Колонки разнесены сильнее (22 и 84). В mermaid снова выводятся
+       обратные переходы: в v11 они терялись при добавлении «дальше». */
 
-   Что нового в v4:
-   5) участок из одной ячейки подписывается «00», а не «00–00».
-
-   Что нового в v5:
-   6) строка-источник перехода ищется тремя способами: по addr, по цели
-      внутри участка и по цели во всей программе;
-   7) version: 5 — видно в подвале страницы.
-
-   Что нового в v6:
-   8) поле name из analyze61 БОЛЬШЕ НЕ ИСПОЛЬЗУЕТСЯ для подписи;
-   9) sourceRow(): строка ищется назад по участку, начиная с последней;
-  10) version: 6.
-
-   Что нового в v7:
-  11) схема помечена translate="no" и классом notranslate;
-  12) петля в графе подписана командой программы: «БП → 00»;
-  13) version: 7.
-
-   Что нового в v8:
-  14) version: 8 — метка нужна, чтобы отличить свежий файл от копии из
-      кэша браузера. Теперь страница запрашивает файл с меткой времени.
-
-   Что нового в v9:
-  15) labelFromText(): подпись берётся из ПЕРВОЙ строки участка со стрелкой;
-  16) name из analyze61 не попадает на экран ни при каких условиях;
-  17) у ребра два поля: name и text; рисуется text;
-  18) labelSource: 'text' — видно, откуда взята подпись;
-  19) version: 9.
-
-   Что нового в v10:
-  20) прямые и обратные переходы идут в РАЗНЫХ колонках (COL_DOWN, COL_UP):
-      раньше у обоих был lane 0 и одинаковая середина, из-за чего подписи
-      «F L0» и «БП» ложились друг на друга и читались как «БП0»;
-  21) отдельные счётчики полос для прямых и обратных стрелок;
-  22) под подписью рисуется полупрозрачная подложка;
-  23) version: 10.
-
-   Что нового в v11:
-  24) связи «дальше» (fall-through): если последняя команда участка не
-      безусловный переход, не К БП и не С/П, рисуется пунктирная стрелка
-      к следующему участку. Из-за их отсутствия участок 03–04 («1, 2»)
-      висел на схеме островом без единой связи;
-  25) у обратного перехода к подписи добавлена цель: «БП → 00»;
-  26) в mermaid связь «дальше» выводится как B0 -->|дальше| B1;
-  27) version: 11. */
 (function (global) {
   'use strict';
 
   var NS = 'http://www.w3.org/2000/svg';
 
-  var ROW_H = 26;    /* высота строки листинга */
-  var HEAD_H = 26;   /* заголовок участка */
-  var PAD = 10;      /* поле внутри рамки */
-  var GAP = 32;      /* промежуток между участками */
-  var LOOP_W = 96;   /* вынос петли вправо (с запасом под запись) */
-  var MIN_W = 236;   /* минимальная ширина рамки */
-  var COL_DOWN = 22; /* колонка прямых переходов */
-  var COL_UP = 66;   /* колонка обратных переходов */
-  var LANE = 16;     /* расстояние между полосами внутри колонки */
+  var ROW_H = 26;      /* высота строки листинга */
+  var HEAD_H = 26;     /* заголовок участка */
+  var PAD = 10;        /* поле внутри рамки */
+  var GAP = 32;        /* промежуток между участками */
+  var LOOP_W = 96;     /* вынос петли вправо */
+  var MIN_W = 236;     /* минимальная ширина рамки */
+  var COL_DOWN = 22;   /* колонка прямых переходов */
+  var COL_UP = 84;     /* колонка обратных переходов — дальше, чтобы подписи не слипались */
+  var LANE = 16;       /* шаг между линиями в одной колонке */
 
   function pad2(v) {
     v = String(v);
@@ -82,7 +51,6 @@
     var n = Number(v);
     return (v === undefined || v === null || v === '' || isNaN(n)) ? d : n;
   }
-  /* диапазон адресов: 00–04, а для одной ячейки — просто 00 */
   function rng(a, b) {
     a = num(a, 0);
     b = num(b, a);
@@ -109,7 +77,6 @@
   function rowLen(r) { var n = num(r && r.len, 1); return n > 0 ? n : 1; }
   function rowText(r) { return String((r && r.text) || '\u2014'); }
 
-  /* строки, относящиеся к участку */
   function rowsInBlock(an, b) {
     var rows = rowsOf(an);
     if (b && b.fromIndex !== undefined && b.toIndex !== undefined) {
@@ -125,7 +92,6 @@
     return out;
   }
 
-  /* последняя занятая ячейка участка с учётом длины трёхбайтных команд */
   function lastCell(an, b, list) {
     list = list || rowsInBlock(an, b);
     var best = num(b && b.start, 0);
@@ -144,7 +110,6 @@
     return null;
   }
 
-  /* из «F x=0 → 05» делаем «F x=0» — цель уже нарисована стрелкой */
   function shortCommand(text) {
     var t = String(text === undefined || text === null ? '' : text);
     var i = t.indexOf('\u2192');
@@ -152,7 +117,6 @@
     return t.replace(/\s+/g, ' ').trim();
   }
 
-  /* цель перехода из текста строки: «F x=0 → 05» → 5, «БП → 00» → 0 */
   function jumpTargetOf(text) {
     var t = String(text === undefined || text === null ? '' : text);
     var i = t.indexOf('\u2192');
@@ -163,25 +127,24 @@
     return isNaN(n) ? null : n;
   }
 
-  /* Подпись берётся из ТЕКСТА строки участка: первая строка со стрелкой,
-     у которой совпадает цель. Служебные строки «адрес перехода» стрелки
-     не содержат и потому поиск не сбивают. */
+  /* Подпись перехода по ТЕКСТУ строки участка.
+     Просмотр С НАЧАЛА: служебные строки «01–02 адрес перехода» идут после
+     команды и стрелки не содержат, поэтому просто пропускаются.
+     Если цель задана — берём первую строку, ведущую именно туда. */
   function labelFromText(area, to) {
     var list = (area && area.rows) ? area.rows : [];
-    var i, t, k, dest;
+    var i, t, k, dest, any = null;
     for (i = 0; i < list.length; i++) {
       t = rowText(list[i]);
       k = t.indexOf('\u2192');
       if (k < 0) continue;
       dest = t.slice(k + 1).trim().split(/\s+/)[0];
-      if (to < 0 || dest === pad2(to) || dest === String(to)) return shortCommand(t);
+      if (!any) any = shortCommand(t);
+      if (to < 0 || dest === pad2(to) || Number(dest) === to) return shortCommand(t);
     }
-    return null;
+    return any;
   }
 
-  /* Строка участка, из которой выходит переход.
-     Идём НАЗАД от конца участка: переход почти всегда в последней строке.
-     Сначала ищем строку с нужной целью, потом — любую со стрелкой. */
   function sourceRow(area, e) {
     var list = (area && area.rows) ? area.rows : [];
     var target = num(e && e.target, -1);
@@ -197,7 +160,6 @@
     return null;
   }
 
-  /* строка, из которой выходит переход с такой целью (по всей программе) */
   function findJumpRow(an, target, area) {
     var list = (area && area.rows) ? area.rows : rowsOf(an);
     var i, tt;
@@ -211,17 +173,15 @@
   }
 
   /* Подпись перехода. Порядок:
-     1) labelFromText() — первая строка участка со стрелкой;
+     1) labelFromText() — текст первой строки участка со стрелкой;
      2) sourceRow() — последняя строка участка-источника со стрелкой;
      3) findJumpRow() по всей программе;
      4) «→ 05» — только цель.
-     Поле name из analyze61 не используется: в нём встречаются
-     искажённые имена вида «Б∨=0» вместо «F x=0» и «БП0» вместо «F L0». */
+     Поле name из analyze61 не используется никогда. */
   function edgeLabel(an, e, area) {
     var target = num(e && e.target, -1);
-    var fromText = labelFromText(area, target);
-    if (fromText) return fromText;
-
+    var t = labelFromText(area, target);
+    if (t) return t;
     var r = sourceRow(area, e);
     if (!r && e && e.addr !== undefined) {
       var byAddr = rowByAddr(an, num(e.addr, -1));
@@ -229,28 +189,23 @@
     }
     if (!r) r = findJumpRow(an, target, null);
     if (r) {
-      var t = shortCommand(rowText(r));
+      t = shortCommand(rowText(r));
       if (t && t !== '\u2014' && t !== '') return t;
     }
     if (target >= 0) return '\u2192 ' + pad2(target);
     return '\u043f\u0435\u0440\u0435\u0445\u043e\u0434';
   }
 
-  /* последняя команда участка — по ней решается, есть ли путь «дальше» */
-  function lastCommandOf(area) {
-    var list = (area && area.rows) ? area.rows : [];
-    if (!list.length) return '';
-    return shortCommand(rowText(list[list.length - 1]));
-  }
-
-  /* управление не проваливается дальше после безусловного перехода и остановки */
-  function isTerminal(text) {
-    var c = String(text || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  /* Команда завершает участок безусловно: БП, К БП, С/П, СТОП.
+     Для F x=0 / F x≠0 / F L0 проваливание в следующий участок есть. */
+  function isStop(text) {
+    var c = shortCommand(text).toUpperCase();
     if (!c) return true;
-    if (/^\u0411\u041f/.test(c)) return true;          /* БП */
-    if (/^\u041a ?\u0411\u041f/.test(c)) return true;   /* К БП */
-    if (c.indexOf('\u0421/\u041f') >= 0) return true;   /* С/П */
-    if (c.indexOf('\u0421\u0422\u041e\u041f') >= 0) return true; /* СТОП */
+    if (c.indexOf('\u0421/\u041f') >= 0) return true;
+    if (c.indexOf('\u0421\u0422\u041e\u041f') === 0) return true;
+    if (c.indexOf('\u041a \u0411\u041f') === 0) return true;
+    if (c === '\u0411\u041f') return true;
+    if (c.indexOf('\u0411\u041f ') === 0) return true;
     return false;
   }
 
@@ -265,7 +220,7 @@
       var start = num(blocks[i] && blocks[i].start, list.length ? rowAddr(list[0]) : 0);
       areas.push({
         index: i,
-        name: 'Участок ' + (i + 1),
+        name: '\u0423\u0447\u0430\u0441\u0442\u043e\u043a ' + (i + 1),
         start: start,
         end: lastCell(an, blocks[i], list),
         rows: list,
@@ -280,53 +235,33 @@
       var t = num(e.to, NaN);
       if (!areas[f]) continue;
       var back = !!e.back || (f === t);
-      e._area = areas[f];
       var target = num(e.target, -1);
-      var text = labelFromText(areas[f], target);
       var label = edgeLabel(an, e, areas[f]);
+      var shown = labelFromText(areas[f], target) || label;
       if (f === t) {
-        areas[f].loops.push({
-          name: label,
-          text: text || label,
-          target: num(e.target, areas[f].start)
-        });
+        areas[f].loops.push({ name: shown, target: target >= 0 ? target : areas[f].start });
       } else if (areas[t]) {
-        areas[f].outs.push({
-          name: label,
-          text: text || label,
-          to: t,
-          back: back,
-          target: target
-        });
+        areas[f].outs.push({ name: label, text: shown, to: t, target: target, back: back, dash: false });
       }
     }
 
-    /* связи «дальше»: выполнив участок, программа идёт в следующий,
-       если последняя команда не безусловный переход и не остановка.
-       Без них участок 03–04 («1, 2») висел на схеме без единой связи. */
-    for (i = 0; i < areas.length; i++) {
-      var next = i + 1;
-      if (!areas[next]) continue;
-      var has = false;
-      for (k = 0; k < areas[i].outs.length; k++) {
-        if (areas[i].outs[k].to === next) has = true;
+    /* Связи «дальше»: если последняя команда участка не БП/С/П и к
+       следующему участку явного перехода нет — рисуем пунктир. */
+    for (i = 0; i < areas.length - 1; i++) {
+      var a = areas[i];
+      var hasNext = false;
+      for (k = 0; k < a.outs.length; k++) {
+        if (a.outs[k].to === i + 1) hasNext = true;
       }
-      if (has) continue;
-      if (isTerminal(lastCommandOf(areas[i]))) continue;
-      areas[i].outs.push({
-        name: '\u0434\u0430\u043b\u044c\u0448\u0435',
-        text: '\u0434\u0430\u043b\u044c\u0448\u0435',
-        to: next,
-        back: false,
-        dash: true,
-        target: num(areas[next].start, -1)
-      });
+      if (hasNext) continue;
+      var last = a.rows.length ? a.rows[a.rows.length - 1] : null;
+      if (!last || isStop(rowText(last))) continue;
+      a.outs.push({ name: '\u0434\u0430\u043b\u044c\u0448\u0435', text: '\u0434\u0430\u043b\u044c\u0448\u0435', to: i + 1, target: -1, back: false, dash: true });
     }
 
     return areas;
   }
 
-  /* строки для рисования: команда + при трёхбайтной команде — серая строка адреса */
   function areaLines(area) {
     var lines = [];
     for (var i = 0; i < area.rows.length; i++) {
@@ -383,7 +318,6 @@
       }
     }
 
-    /* петля назад — справа от рамки */
     for (var L = 0; L < area.loops.length; L++) {
       var ax = x + w;
       var off = L * 18;
@@ -406,9 +340,11 @@
     return h;
   }
 
+  /* Подписи рисуются БЕЗ подложки: белый прямоугольник в v10–v11 был шире
+     текста и накрывал соседнюю подпись, из-за чего текст «выцветал». */
   function drawOuts(svg, areas, opts) {
-    var laneDown = 0;
-    var laneUp = 0;
+    var lanesDown = 0;
+    var lanesUp = 0;
     for (var i = 0; i < areas.length; i++) {
       var from = areas[i];
       for (var k = 0; k < from.outs.length; k++) {
@@ -416,19 +352,14 @@
         var to = areas[out.to];
         if (!to || to._y === undefined) continue;
         var down = to._y > from._y;
-
-        /* прямые и обратные переходы — в разных колонках, иначе их подписи
-           ложатся в одну точку (так «F L0» и «БП» слипались в «БП0») */
-        var lane = down ? laneDown++ : laneUp++;
+        var lane = down ? lanesDown++ : lanesUp++;
         var col = down ? COL_DOWN : COL_UP;
-
-        var y1 = down ? from._y + from._h - 12 : from._y + 12;
-        var y2 = down ? to._y + 12 : to._y + to._h - 12;
         var x1 = from._x + from._w;
         var x2 = to._x + to._w;
         var xm = Math.max(x1, x2) + col + lane * LANE;
+        var y1 = down ? from._y + from._h - 12 : from._y + 12;
+        var y2 = down ? to._y + 12 : to._y + to._h - 12;
         var d = 'M' + x1 + ',' + y1 + ' H' + xm + ' V' + y2 + ' H' + (x2 + 12);
-
         svg.appendChild(el('path', {
           d: d, fill: 'none', stroke: opts.arrowColor, 'stroke-width': 2,
           'stroke-dasharray': out.dash ? '5 4' : null
@@ -437,21 +368,11 @@
           points: (x2 + 12) + ',' + y2 + ' ' + (x2 + 2) + ',' + (y2 - 5) + ' ' + (x2 + 2) + ',' + (y2 + 5),
           fill: opts.arrowColor
         }));
-
-        var cap = out.text || out.name || '';
-        if (out.back && out.target >= 0 && cap.indexOf('\u2192') < 0) {
-          cap = cap + ' \u2192 ' + pad2(out.target);
-        }
-        var caption = (down ? '\u2193 ' : '\u2191 ') + cap;
-        var tx = xm + 4;
-        var ty = (y1 + y2) / 2 + 4;
-        svg.appendChild(el('rect', {
-          x: tx - 4, y: ty - 12, width: caption.length * 6.6 + 8, height: 15, rx: 4,
-          fill: opts.labelBg || '#ffffff', opacity: 0.88
-        }));
+        var cap = (down ? '\u2193 ' : '\u2191 ') + (out.text || out.name);
+        if (!out.dash && out.back && out.target >= 0) cap += ' \u2192 ' + pad2(out.target);
         svg.appendChild(el('text', {
-          x: tx, y: ty, 'font-size': 11, fill: opts.arrowColor
-        }, caption));
+          x: xm + 4, y: (y1 + y2) / 2 + 4, 'font-size': 11, fill: opts.arrowColor
+        }, cap));
       }
     }
   }
@@ -460,7 +381,7 @@
     var opts = {
       areaFill: '#ffffff', areaStroke: '#cfd4dc', titleColor: '#5b6270',
       textColor: '#1c1f24', mutedColor: '#9aa1ad', loopColor: '#d97a10',
-      arrowColor: '#2f6fed', labelBg: '#ffffff', width: 0
+      arrowColor: '#2f6fed', width: 0
     };
     if (options) {
       for (var k in options) if (Object.prototype.hasOwnProperty.call(options, k)) opts[k] = options[k];
@@ -495,15 +416,16 @@
     }
     drawOuts(svg, areas, opts);
 
-    svg.setAttribute('viewBox', '0 0 ' + (14 + w + LOOP_W + 96) + ' ' + (y - GAP + 14));
+    var right = Math.max(COL_DOWN, COL_UP) + LANE * (areas.length + 2) + 24;
+    svg.setAttribute('viewBox', '0 0 ' + (14 + w + right) + ' ' + (y - GAP + 14));
     svg.setAttribute('width', '100%');
     svg.style.display = 'block';
     container.appendChild(svg);
     return { areas: areas, mermaid: text };
   }
 
-  /* Текст графа. Собирается из layout(), поэтому диапазоны и связи всегда
-     совпадают с рамками на схеме. */
+  /* Граф для чата. Все связи из outs выводятся в обычном виде:
+     пунктир -.-> приложение не рисует, поэтому «дальше» тоже стрелка. */
   function mermaid(an) {
     var areas = layout(an);
     var lines = ['graph TD'];
@@ -525,8 +447,10 @@
       }
       for (k = 0; k < areas[i].outs.length; k++) {
         var o = areas[i].outs[k];
-        var ocap = String(o.text || o.name || '').replace(/"/g, '');
-        lines.push('  B' + i + ' -->|' + ocap + '| B' + o.to);
+        if (!areas[o.to]) continue;
+        var lab = String(o.text || o.name || '').replace(/"/g, '');
+        if (!o.dash && o.back && o.target >= 0) lab += ' \u2192 ' + pad2(o.target);
+        lines.push('  B' + i + ' -->|' + lab + '| B' + o.to);
       }
     }
     return lines.join('\n');
@@ -542,10 +466,10 @@
     shortCommand: shortCommand,
     jumpTargetOf: jumpTargetOf,
     findJumpRow: findJumpRow,
+    isStop: isStop,
     lastCell: lastCell,
-    isTerminal: isTerminal,
     rng: rng,
     labelSource: 'text',
-    version: 11
+    version: 12
   };
 })(typeof window !== 'undefined' ? window : this);
