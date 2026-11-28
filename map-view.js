@@ -1,4 +1,4 @@
-/* map-view.js v6 — рисование блок-схемы программы МК-61.
+/* map-view.js v7 — рисование блок-схемы программы МК-61.
    Только картинка. Расчёт (участки, переходы, циклы) берёт из analyze61.js:
    an = { size, rows, blocks, edges, loops, warnings }
    rows[i]   = { addr, len, kind, text }
@@ -28,7 +28,17 @@
       Теперь подпись — только текст строки-источника (последняя строка
       участка с «→»), а если её нет — просто «→ 05»;
    9) sourceRow(): строка ищется назад по участку, начиная с последней;
-  10) version: 6. */
+  10) version: 6.
+
+   Что нового в v7:
+  11) схема помечена translate="no" и классом notranslate. Причина: в
+      Яндекс.Браузере автоперевод страницы подменял латинские буквы в
+      подписях на похожие кириллические («F L0» превращалось в «БП0»),
+      хотя в тексте графа те же буквы оставались целыми. Код был верным,
+      портился только вывод SVG;
+  12) петля в графе подписана командой программы: «БП → 00», а не словом
+      «назад» — чтобы граф читался как листинг;
+  13) version: 7. */
 (function (global) {
   'use strict';
 
@@ -340,6 +350,9 @@
       for (var k in options) if (Object.prototype.hasOwnProperty.call(options, k)) opts[k] = options[k];
     }
 
+    container.classList.add('notranslate');
+    container.setAttribute('translate', 'no');
+
     while (container.firstChild) container.removeChild(container.firstChild);
 
     var areas = layout(an);
@@ -354,7 +367,10 @@
 
     var avail = num(opts.width, 0) || (container.clientWidth || 320);
     var w = Math.max(MIN_W, avail - LOOP_W - 34);
-    var svg = el('svg', { xmlns: NS, 'class': 'map', preserveAspectRatio: 'xMinYMin meet' });
+    var svg = el('svg', {
+      xmlns: NS, 'class': 'map notranslate', 'translate': 'no',
+      preserveAspectRatio: 'xMinYMin meet'
+    });
 
     var y = 14;
     for (var i = 0; i < areas.length; i++) {
@@ -387,7 +403,9 @@
     }
     for (i = 0; i < areas.length; i++) {
       for (k = 0; k < areas[i].loops.length; k++) {
-        lines.push('  B' + i + ' -->|\u043d\u0430\u0437\u0430\u0434| B' + i);
+        var lname = String(areas[i].loops[k].name || '').replace(/"/g, '');
+        var ltail = lname ? lname + ' \u2192 ' + pad2(areas[i].loops[k].target) : '\u2192 ' + pad2(areas[i].loops[k].target);
+        lines.push('  B' + i + ' -->|' + ltail + '| B' + i);
       }
       for (k = 0; k < areas[i].outs.length; k++) {
         lines.push('  B' + i + ' -->|' + areas[i].outs[k].name.replace(/"/g, '') + '| B' + areas[i].outs[k].to);
@@ -407,6 +425,6 @@
     findJumpRow: findJumpRow,
     lastCell: lastCell,
     rng: rng,
-    version: 6
+    version: 7
   };
 })(typeof window !== 'undefined' ? window : this);
