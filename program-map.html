@@ -39,6 +39,9 @@
           color: #a92a2a; margin-bottom: 10px; line-height: 1.5; }
   .bad { font-size: 12px; padding: 8px 10px; border-radius: 9px; background: #fff5e6;
          color: #8a5a05; margin-bottom: 10px; }
+  .src { font-size: 12px; padding: 8px 10px; border-radius: 9px; background: #eaf6ee;
+         color: #1d6b3f; margin-bottom: 10px; line-height: 1.45; }
+  .src a { color: #1d6b3f; font-weight: 600; }
 
   svg.map { width: 100%; height: auto; display: block; background: #fbfcfd;
             border: 1px solid #e6e9ee; border-radius: 10px; }
@@ -64,9 +67,13 @@
   .foot { font-size: 12px; color: #8a909c; line-height: 1.5; margin-top: 8px; }
   .foot code { background: #eceff3; padding: 1px 4px; border-radius: 4px; }
   .ver { color: #5b6270; font-weight: 600; }
+  .back { display: inline-block; font-size: 13px; color: #2f6fed; text-decoration: none;
+          margin-bottom: 8px; font-weight: 600; }
 </style>
 </head>
 <body>
+
+<a class="back" href="index.html">← к калькулятору</a>
 
 <h1>Карта программы</h1>
 <div class="lead">
@@ -109,26 +116,30 @@
 
 <div class="foot">
   Версия карты: <span class="ver" id="mvver">загружаю…</span> ·
-  файлы запрошены с меткой <code id="mvstamp">…</code>.
+  <span id="mvmode">…</span>.
 </div>
 
 <script>
 /* Загрузка модулей без ручных номеров версии.
-   Каждое открытие страницы — новый адрес для каждого файла,
-   поэтому браузер не может отдать старую копию из кэша.
-   Страницу можно открывать как обычно, без ?v= в адресе. */
+   На сайте (http/https) каждое открытие страницы — новый адрес для каждого
+   файла, поэтому браузер не может отдать старую копию из кэша.
+   При открытии с телефона из файла (file://) интернета и кэша нет вовсе,
+   поэтому метка времени не добавляется: локальные адреса с «?t=» часть
+   браузеров ищет как отдельный файл и не находит. */
 (function () {
   'use strict';
   var FILES = ['core.js', 'disasm61.js', 'analyze61.js', 'codes-addr.js', 'map-view.js'];
   var stamp = String(Date.now());
+  var LOCAL = (location.protocol === 'file:');
   window.__pmStamp = stamp;
+  window.__pmLocal = LOCAL;
 
   function load(done) {
     var i = 0;
     (function next() {
       if (i >= FILES.length) { done(); return; }
       var s = document.createElement('script');
-      s.src = FILES[i++] + '?t=' + stamp;
+      s.src = FILES[i++] + (LOCAL ? '' : '?t=' + stamp);
       s.onload = next;
       s.onerror = next;      /* отсутствие файла не должно вешать страницу */
       document.head.appendChild(s);
@@ -162,9 +173,13 @@ window.__pmStart = function () {
   var mmBtn = document.getElementById('mmBtn');
   var mmBox = document.getElementById('mmBox');
   var mvver = document.getElementById('mvver');
-  var mvstamp = document.getElementById('mvstamp');
+  var mvmode = document.getElementById('mvmode');
 
-  if (mvstamp) mvstamp.textContent = window.__pmStamp || '—';
+  if (mvmode) {
+    mvmode.innerHTML = window.__pmLocal
+      ? 'локальный режим (file://) · интернет не нужен'
+      : 'файлы запрошены с меткой <code>' + (window.__pmStamp || '—') + '</code>';
+  }
 
   /* Версия берётся из загруженного файла, а не пишется руками:
      если модуль обновился, подвал покажет новое число сам. */
@@ -219,6 +234,20 @@ window.__pmStart = function () {
   function jumpLabel(an, ed) {
     if (MV && MV.edgeLabel) return MV.edgeLabel(an, ed, null);
     return ed.name || '';
+  }
+
+  /* ---------- параметры адреса ----------
+     ?code=01 20 54 00     — коды из калькулятора (уже полные, два байта адреса)
+     ?view=list            — сразу листинг
+     ?fix=1 / ?fix=0       — «как в журнале» / строгий режим
+     Код из адреса важнее готового примера. */
+  function query(name) {
+    try {
+      var m = String(location.search || '').match(
+        new RegExp('[?&]' + name + '=([^&]*)')
+      );
+      return m ? decodeURIComponent(m[1].replace(/\+/g, ' ')) : '';
+    } catch (e) { return ''; }
   }
 
   /* ---------- листинг ---------- */
@@ -358,8 +387,27 @@ window.__pmStart = function () {
       'Вставьте в чат Honer AI — он нарисует граф картинкой.</div>';
   };
 
+  /* ---------- старт: пример, затем адрес ---------- */
   ta.value = EX.loop;
-  setView('map');
+
+  var qcode = query('code');
+  var qfix = query('fix');
+  var qview = query('view');
+
+  if (qcode) {
+    ta.value = qcode;
+    /* Коды из калькулятора всегда записаны полностью (5E 00 03),
+       поэтому «журнальный» разворот адреса здесь только испортил бы разбор. */
+    cb.checked = (qfix === '1');
+    var note = document.createElement('div');
+    note.className = 'src';
+    note.innerHTML = 'Программа взята из калькулятора — ' +
+      qcode.trim().split(/\s+/).filter(Boolean).length + ' яч. ' +
+      '<a href="index.html">вернуться</a>';
+    ta.parentNode.insertBefore(note, ta);
+  }
+
+  setView(qview === 'list' ? 'list' : 'map');
 };
 </script>
 </body>
