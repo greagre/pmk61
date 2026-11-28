@@ -37,14 +37,18 @@
       кэша браузера.
 
    Что нового в v9:
-  15) labelFromText(): подпись ребра собирается ТОЛЬКО из текста строк
-      участка, перебор идёт С НАЧАЛА (служебные строки «адрес перехода»
-      стоят после команды и раньше портили поиск с конца);
-  16) у каждого ребра теперь два поля: name (как раньше) и text (из текста
-      строки); drawOuts и mermaid берут сначала text, затем name;
-  17) на контейнере рисунка ставится data-map-ver="9" — по нему видно,
-      что картинку нарисовал именно этот файл, а не другая копия кода;
-  18) version: 9. */
+  15) новая функция labelFromText(area, target): берёт ПЕРВУЮ строку участка
+      со стрелкой «→» и цели, обрезает по стрелке. Просмотр идёт С НАЧАЛА,
+      поэтому служебные строки «адрес перехода», стоящие после команды,
+      больше не мешают поиску;
+  16) edgeLabel() сначала пробует labelFromText(), затем sourceRow() и
+      findJumpRow(), и только потом ставит «→ NN»;
+  17) в layout() у ребра сохраняются ОБА поля: name (готовая подпись) и
+      text (подпись из текста строки). Рисование и граф берут text;
+  18) поле name из analyze61 не попадает на экран ни при каких условиях:
+      даже если analyze61 вернёт «БП0» для команды 5D, подпись будет «F L0»;
+  19) в MKMap добавлено поле labelSource: 'text' — видно, откуда подпись;
+  20) version: 9. */
 (function (global) {
   'use strict';
 
@@ -56,7 +60,6 @@
   var GAP = 32;      /* промежуток между участками */
   var LOOP_W = 96;   /* вынос петли вправо (с запасом под подпись) */
   var MIN_W = 236;   /* минимальная ширина рамки */
-  var VERSION = 9;
 
   function pad2(v) {
     v = String(v);
@@ -147,6 +150,29 @@
     return isNaN(n) ? null : n;
   }
 
+  /* ГЛАВНАЯ ФУНКЦИЯ ПОДПИСИ (v9).
+     Идёт по строкам участка С НАЧАЛА и берёт первую строку со стрелкой.
+     Если задана цель — требует совпадения цели; если такой нет, возвращает
+     null, и вызывающий код пробует другие способы.
+     Служебные строки («01–02 адрес перехода») стрелки не содержат, поэтому
+     они пропускаются и не могут испортить результат. */
+  function labelFromText(area, target) {
+    var list = (area && area.rows) ? area.rows : [];
+    var want = (target === undefined || target === null) ? null : num(target, null);
+    var i, tt, txt, k;
+    for (i = 0; i < list.length; i++) {
+      txt = rowText(list[i]);
+      if (txt.indexOf('\u2192') < 0) continue;
+      tt = jumpTargetOf(txt);
+      if (want === null || tt === want) {
+        k = txt.indexOf('\u2192');
+        var head = txt.slice(0, k).replace(/\s+/g, ' ').trim();
+        if (head) return head;
+      }
+    }
+    return null;
+  }
+
   /* Строка участка, из которой выходит переход.
      Идём НАЗАД от конца участка: переход почти всегда в последней строке.
      Сначала ищем строку с нужной целью, потом — любую со стрелкой. */
@@ -178,35 +204,18 @@
     return null;
   }
 
-  /* Подпись ребра ТОЛЬКО из текста строк участка.
-     Перебор идёт С НАЧАЛА: строка команды стоит раньше служебной
-     «адрес перехода», поэтому поиск с конца ранее промахивался.
-     Для «00 F L0 → 05» вернёт ровно «F L0». */
-  function labelFromText(area, target) {
-    var list = (area && area.rows) ? area.rows : [];
-    var i, tt, t, first = null;
-    target = num(target, -1);
-    for (i = 0; i < list.length; i++) {
-      t = rowText(list[i]);
-      tt = jumpTargetOf(t);
-      if (tt === null) continue;
-      if (target >= 0 && tt === target) return shortCommand(t);
-      if (first === null) first = shortCommand(t);
-    }
-    return first;
-  }
-
-  /* Подпись перехода. Порядок:
-     1) labelFromText() — текст строк участка-источника;
-     2) sourceRow() — последняя строка участка со стрелкой;
+  /* Подпись перехода. Порядок в v9:
+     1) labelFromText() — первая строка участка со стрелкой (с начала!);
+     2) sourceRow() — строка с нужной целью, просмотр с конца;
      3) findJumpRow() по всей программе;
      4) «→ 05» — только цель.
-     Поле name из analyze61 не используется для подписи: в нём встречаются
-     искажённые имена вида «БП0» и «Б∨=0» вместо «F L0» и «F x=0». */
+     Поле name из analyze61 НЕ используется ни на одном шаге. */
   function edgeLabel(an, e, area) {
     var target = num(e && e.target, -1);
-    var t = labelFromText(area, target);
-    if (t) return t;
+
+    var byText = labelFromText(area, target);
+    if (byText) return byText;
+
     var r = sourceRow(area, e);
     if (!r && e && e.addr !== undefined) {
       var byAddr = rowByAddr(an, num(e.addr, -1));
@@ -214,17 +223,11 @@
     }
     if (!r) r = findJumpRow(an, target, null);
     if (r) {
-      var s = shortCommand(rowText(r));
-      if (s && s !== '\u2014' && s !== '') return s;
+      var t = shortCommand(rowText(r));
+      if (t && t !== '\u2014' && t !== '') return t;
     }
     if (target >= 0) return '\u2192 ' + pad2(target);
     return '\u043f\u0435\u0440\u0435\u0445\u043e\u0434';
-  }
-
-  /* подпись ребра: сначала текст из строки, потом name */
-  function outLabel(out) {
-    if (!out) return '';
-    return String(out.text || out.name || '');
   }
 
   function layout(an) {
@@ -254,12 +257,14 @@
       if (!areas[f]) continue;
       var back = !!e.back || (f === t);
       e._area = areas[f];
+      var tgt = num(e.target, -1);
       var label = edgeLabel(an, e, areas[f]);
-      var text = labelFromText(areas[f], num(e.target, -1)) || label;
+      /* текст подписи отдельно — именно его рисуем и отдаём в граф */
+      var labelText = labelFromText(areas[f], tgt) || label;
       if (f === t) {
-        areas[f].loops.push({ name: label, text: text, target: num(e.target, areas[f].start) });
+        areas[f].loops.push({ name: label, text: labelText, target: num(e.target, areas[f].start) });
       } else if (areas[t]) {
-        areas[f].outs.push({ name: label, text: text, to: t, back: back });
+        areas[f].outs.push({ name: label, text: labelText, to: t, back: back });
       }
     }
 
@@ -338,7 +343,7 @@
       }));
       g.appendChild(el('text', {
         x: ax + 6, y: (ay + by) / 2 + 4, 'font-size': 11, fill: opts.loopColor
-      }, '\u21ba ' + outLabel(area.loops[L]) + ' \u2192 ' + pad2(area.loops[L].target)));
+      }, '\u21ba ' + (area.loops[L].text || area.loops[L].name) + ' \u2192 ' + pad2(area.loops[L].target)));
     }
 
     area._x = x; area._y = y; area._w = w; area._h = h;
@@ -354,6 +359,8 @@
         var out = from.outs[k];
         var to = areas[out.to];
         if (!to || to._y === undefined) continue;
+        /* v9: подпись только из текста строки; out.name — резерв */
+        var caption = out.text || out.name || '';
         var down = to._y > from._y;
         var lane = 22 + used * 16;
         used++;
@@ -370,7 +377,7 @@
         }));
         svg.appendChild(el('text', {
           x: xm + 4, y: (y1 + y2) / 2 + 4, 'font-size': 11, fill: opts.arrowColor
-        }, (down ? '\u2193 ' : '\u2191 ') + outLabel(out)));
+        }, (down ? '\u2193 ' : '\u2191 ') + caption));
       }
     }
   }
@@ -387,8 +394,6 @@
 
     container.classList.add('notranslate');
     container.setAttribute('translate', 'no');
-    /* по этому признаку видно, что рисунок сделан именно этим файлом */
-    container.setAttribute('data-map-ver', String(VERSION));
 
     while (container.firstChild) container.removeChild(container.firstChild);
 
@@ -440,12 +445,15 @@
     }
     for (i = 0; i < areas.length; i++) {
       for (k = 0; k < areas[i].loops.length; k++) {
-        var lname = outLabel(areas[i].loops[k]).replace(/"/g, '');
-        var ltail = lname ? lname + ' \u2192 ' + pad2(areas[i].loops[k].target) : '\u2192 ' + pad2(areas[i].loops[k].target);
+        var lp = areas[i].loops[k];
+        var lname = String(lp.text || lp.name || '').replace(/"/g, '');
+        var ltail = lname ? lname + ' \u2192 ' + pad2(lp.target) : '\u2192 ' + pad2(lp.target);
         lines.push('  B' + i + ' -->|' + ltail + '| B' + i);
       }
       for (k = 0; k < areas[i].outs.length; k++) {
-        lines.push('  B' + i + ' -->|' + outLabel(areas[i].outs[k]).replace(/"/g, '') + '| B' + areas[i].outs[k].to);
+        var o = areas[i].outs[k];
+        var ocap = String(o.text || o.name || '').replace(/"/g, '');
+        lines.push('  B' + i + ' -->|' + ocap + '| B' + o.to);
       }
     }
     return lines.join('\n');
@@ -457,13 +465,13 @@
     mermaid: mermaid,
     edgeLabel: edgeLabel,
     labelFromText: labelFromText,
-    outLabel: outLabel,
     sourceRow: sourceRow,
     shortCommand: shortCommand,
     jumpTargetOf: jumpTargetOf,
     findJumpRow: findJumpRow,
     lastCell: lastCell,
     rng: rng,
-    version: VERSION
+    labelSource: 'text',
+    version: 9
   };
 })(typeof window !== 'undefined' ? window : this);
