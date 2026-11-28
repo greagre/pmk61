@@ -1,4 +1,4 @@
-/* map-view.js v9 — рисование блок-схемы программы МК-61.
+/* map-view.js v10 — рисование блок-схемы программы МК-61.
    Только картинка. Расчёт (участки, переходы, циклы) берёт из analyze61.js:
    an = { size, rows, blocks, edges, loops, warnings }
    rows[i]   = { addr, len, kind, text }
@@ -8,47 +8,23 @@
    Границы участка считаются по ПОСЛЕДНЕЙ ЗАНЯТОЙ ячейке, а не по адресу
    последней строки: участок с БП на адресе 02 подписывается 00–04.
 
-   Что нового в v3:
-   1) подпись на стрелке берётся из ТЕКСТА строки, а не из name;
-   2) mermaid собирается тем же layout(), что и картинка;
-   3) render() возвращает готовый текст mermaid;
-   4) справа оставлен запас под длинную подпись петли.
-
-   Что нового в v4:
-   5) участок из одной ячейки подписывается «00», а не «00–00».
-
-   Что нового в v5:
-   6) строка-источник перехода ищется тремя способами: по addr, по цели
-      внутри участка и по цели во всей программе;
-   7) version: 5 — видно в подвале страницы.
-
-   Что нового в v6:
-   8) поле name из analyze61 БОЛЬШЕ НЕ ИСПОЛЬЗУЕТСЯ для подписи;
-   9) sourceRow(): строка ищется назад по участку, начиная с последней;
-  10) version: 6.
-
-   Что нового в v7:
-  11) схема помечена translate="no" и классом notranslate;
-  12) петля в графе подписана командой программы: «БП → 00»;
-  13) version: 7.
-
-   Что нового в v8:
-  14) version: 8 — метка нужна, чтобы отличить свежий файл от копии из
-      кэша браузера.
-
    Что нового в v9:
-  15) новая функция labelFromText(area, target): берёт ПЕРВУЮ строку участка
-      со стрелкой «→» и цели, обрезает по стрелке. Просмотр идёт С НАЧАЛА,
-      поэтому служебные строки «адрес перехода», стоящие после команды,
-      больше не мешают поиску;
-  16) edgeLabel() сначала пробует labelFromText(), затем sourceRow() и
-      findJumpRow(), и только потом ставит «→ NN»;
-  17) в layout() у ребра сохраняются ОБА поля: name (готовая подпись) и
-      text (подпись из текста строки). Рисование и граф берут text;
-  18) поле name из analyze61 не попадает на экран ни при каких условиях:
-      даже если analyze61 вернёт «БП0» для команды 5D, подпись будет «F L0»;
-  19) в MKMap добавлено поле labelSource: 'text' — видно, откуда подпись;
-  20) version: 9. */
+   1) labelFromText(area, to) — подпись берётся из ПЕРВОЙ строки участка со
+      стрелкой, просмотр с начала; служебные строки «адрес перехода» стрелки
+      не содержат и просто пропускаются;
+   2) у ребра хранятся два поля: name и text; на экран попадает text;
+   3) поле name из analyze61 не выводится никогда (там встречаются искажённые
+      имена вида «БП0» для F L0).
+
+   Что нового в v10:
+   4) ГЛАВНОЕ: прямые (вниз) и обратные (вверх) переходы рисуются в РАЗНЫХ
+      колонках и с разными счётчиками полос. Раньше оба брали lane=0 и одну
+      и ту же середину (y1+y2)/2 — две подписи попадали в одну точку и
+      накладывались друг на друга («F L0» + «БП» читались как «БП0»);
+   5) подпись рисуется с полупрозрачной подложкой: даже если линии сойдутся,
+      текст остаётся читаемым;
+   6) резерв справа увеличен, чтобы крайняя колонка подписей не обрезалась;
+   7) version: 10, labelSource: 'text'. */
 (function (global) {
   'use strict';
 
@@ -60,6 +36,10 @@
   var GAP = 32;      /* промежуток между участками */
   var LOOP_W = 96;   /* вынос петли вправо (с запасом под подпись) */
   var MIN_W = 236;   /* минимальная ширина рамки */
+  var LANE = 16;     /* шаг между параллельными переходами */
+  var COL_DOWN = 22; /* первая колонка: переходы вниз */
+  var COL_UP = 66;   /* вторая колонка: переходы вверх, отдельно от первых */
+  var RIGHT_PAD = 78;/* резерв справа под подписи */
 
   function pad2(v) {
     v = String(v);
@@ -94,7 +74,7 @@
 
   function rowAddr(r) { return num(r && r.addr, 0); }
   function rowLen(r) { var n = num(r && r.len, 1); return n > 0 ? n : 1; }
-  function rowText(r) { return String((r && r.text) || '—'); }
+  function rowText(r) { return String((r && r.text) || '\u2014'); }
 
   /* строки, относящиеся к участку */
   function rowsInBlock(an, b) {
@@ -150,32 +130,26 @@
     return isNaN(n) ? null : n;
   }
 
-  /* ГЛАВНАЯ ФУНКЦИЯ ПОДПИСИ (v9).
-     Идёт по строкам участка С НАЧАЛА и берёт первую строку со стрелкой.
-     Если задана цель — требует совпадения цели; если такой нет, возвращает
-     null, и вызывающий код пробует другие способы.
-     Служебные строки («01–02 адрес перехода») стрелки не содержат, поэтому
-     они пропускаются и не могут испортить результат. */
-  function labelFromText(area, target) {
+  /* НОВОЕ в v9: подпись из текста строки, просмотр С НАЧАЛА участка.
+     Служебные строки («02–04 адрес перехода») стрелки не содержат, поэтому
+     просто пропускаются и не могут сорвать поиск, как было при проходе
+     с конца в v6–v8. */
+  function labelFromText(area, to) {
     var list = (area && area.rows) ? area.rows : [];
-    var want = (target === undefined || target === null) ? null : num(target, null);
-    var i, tt, txt, k;
+    var want = num(to, -1);
+    var i, tt;
     for (i = 0; i < list.length; i++) {
-      txt = rowText(list[i]);
-      if (txt.indexOf('\u2192') < 0) continue;
-      tt = jumpTargetOf(txt);
-      if (want === null || tt === want) {
-        k = txt.indexOf('\u2192');
-        var head = txt.slice(0, k).replace(/\s+/g, ' ').trim();
-        if (head) return head;
-      }
+      tt = jumpTargetOf(rowText(list[i]));
+      if (tt === null) continue;
+      if (want < 0 || tt === want) return shortCommand(rowText(list[i]));
+    }
+    for (i = 0; i < list.length; i++) {
+      if (jumpTargetOf(rowText(list[i])) !== null) return shortCommand(rowText(list[i]));
     }
     return null;
   }
 
-  /* Строка участка, из которой выходит переход.
-     Идём НАЗАД от конца участка: переход почти всегда в последней строке.
-     Сначала ищем строку с нужной целью, потом — любую со стрелкой. */
+  /* Строка участка, из которой выходит переход (совместимость с v8). */
   function sourceRow(area, e) {
     var list = (area && area.rows) ? area.rows : [];
     var target = num(e && e.target, -1);
@@ -204,27 +178,27 @@
     return null;
   }
 
-  /* Подпись перехода. Порядок в v9:
-     1) labelFromText() — первая строка участка со стрелкой (с начала!);
-     2) sourceRow() — строка с нужной целью, просмотр с конца;
-     3) findJumpRow() по всей программе;
+  /* Подпись перехода. Порядок:
+     1) labelFromText() — текст строки участка-источника (главный путь);
+     2) строка по адресу ребра;
+     3) переход по всей программе;
      4) «→ 05» — только цель.
-     Поле name из analyze61 НЕ используется ни на одном шаге. */
+     Поле name из analyze61 не используется НИКОГДА. */
   function edgeLabel(an, e, area) {
     var target = num(e && e.target, -1);
-
-    var byText = labelFromText(area, target);
-    if (byText) return byText;
-
-    var r = sourceRow(area, e);
-    if (!r && e && e.addr !== undefined) {
+    var t = labelFromText(area, target);
+    if (t) return t;
+    if (e && e.addr !== undefined) {
       var byAddr = rowByAddr(an, num(e.addr, -1));
-      if (byAddr && jumpTargetOf(rowText(byAddr)) !== null) r = byAddr;
+      if (byAddr && jumpTargetOf(rowText(byAddr)) !== null) {
+        var tb = shortCommand(rowText(byAddr));
+        if (tb) return tb;
+      }
     }
-    if (!r) r = findJumpRow(an, target, null);
+    var r = findJumpRow(an, target, null);
     if (r) {
-      var t = shortCommand(rowText(r));
-      if (t && t !== '\u2014' && t !== '') return t;
+      var tr = shortCommand(rowText(r));
+      if (tr && tr !== '\u2014') return tr;
     }
     if (target >= 0) return '\u2192 ' + pad2(target);
     return '\u043f\u0435\u0440\u0435\u0445\u043e\u0434';
@@ -257,14 +231,12 @@
       if (!areas[f]) continue;
       var back = !!e.back || (f === t);
       e._area = areas[f];
-      var tgt = num(e.target, -1);
       var label = edgeLabel(an, e, areas[f]);
-      /* текст подписи отдельно — именно его рисуем и отдаём в граф */
-      var labelText = labelFromText(areas[f], tgt) || label;
+      var fromText = labelFromText(areas[f], num(e.target, -1));
       if (f === t) {
-        areas[f].loops.push({ name: label, text: labelText, target: num(e.target, areas[f].start) });
+        areas[f].loops.push({ name: label, text: fromText || label, target: num(e.target, areas[f].start) });
       } else if (areas[t]) {
-        areas[f].outs.push({ name: label, text: labelText, to: t, back: back });
+        areas[f].outs.push({ name: label, text: fromText || label, to: t, back: back });
       }
     }
 
@@ -311,7 +283,7 @@
       if (ln.kind === 'addr') {
         g.appendChild(el('text', {
           x: x + PAD + 34, y: ty - 7, 'font-size': 12, fill: opts.mutedColor
-        }, rng(ln.addr, ln.last) + '  адрес перехода'));
+        }, rng(ln.addr, ln.last) + '  \u0430\u0434\u0440\u0435\u0441 \u043f\u0435\u0440\u0435\u0445\u043e\u0434\u0430'));
         continue;
       }
       g.appendChild(el('text', {
@@ -341,9 +313,14 @@
         points: (ax + 8) + ',' + by + ' ' + (ax + 18) + ',' + (by - 5) + ' ' + (ax + 18) + ',' + (by + 5),
         fill: opts.loopColor
       }));
+      var lt = '\u21ba ' + (area.loops[L].text || area.loops[L].name) + ' \u2192 ' + pad2(area.loops[L].target);
+      g.appendChild(el('rect', {
+        x: ax + 3, y: (ay + by) / 2 - 7, width: lt.length * 6.2 + 6, height: 14, rx: 4,
+        fill: opts.areaFill, 'fill-opacity': 0.92
+      }));
       g.appendChild(el('text', {
         x: ax + 6, y: (ay + by) / 2 + 4, 'font-size': 11, fill: opts.loopColor
-      }, '\u21ba ' + (area.loops[L].text || area.loops[L].name) + ' \u2192 ' + pad2(area.loops[L].target)));
+      }, lt));
     }
 
     area._x = x; area._y = y; area._w = w; area._h = h;
@@ -351,33 +328,41 @@
     return h;
   }
 
+  /* Подписи прямых и обратных переходов в РАЗНЫХ колонках (v10).
+     Раньше у прямого и обратного ребра совпадали и lane, и середина
+     (y1+y2)/2 — две подписи ложились в одну точку и накладывались. */
   function drawOuts(svg, areas, opts) {
+    var lanesDown = 0;
+    var lanesUp = 0;
     for (var i = 0; i < areas.length; i++) {
       var from = areas[i];
-      var used = 0;
       for (var k = 0; k < from.outs.length; k++) {
         var out = from.outs[k];
         var to = areas[out.to];
         if (!to || to._y === undefined) continue;
-        /* v9: подпись только из текста строки; out.name — резерв */
-        var caption = out.text || out.name || '';
         var down = to._y > from._y;
-        var lane = 22 + used * 16;
-        used++;
+        var lane = down ? lanesDown++ : lanesUp++;
+        var col = down ? COL_DOWN : COL_UP;
         var y1 = down ? from._y + from._h - 12 : from._y + 12;
         var y2 = down ? to._y + 12 : to._y + to._h - 12;
         var x1 = from._x + from._w;
         var x2 = to._x + to._w;
-        var xm = Math.max(x1, x2) + lane;
+        var xm = Math.max(x1, x2) + col + lane * LANE;
         var d = 'M' + x1 + ',' + y1 + ' H' + xm + ' V' + y2 + ' H' + (x2 + 12);
         svg.appendChild(el('path', { d: d, fill: 'none', stroke: opts.arrowColor, 'stroke-width': 2 }));
         svg.appendChild(el('polygon', {
           points: (x2 + 12) + ',' + y2 + ' ' + (x2 + 2) + ',' + (y2 - 5) + ' ' + (x2 + 2) + ',' + (y2 + 5),
           fill: opts.arrowColor
         }));
+        var cap = (down ? '\u2193 ' : '\u2191 ') + (out.text || out.name);
+        var ly = (y1 + y2) / 2 + 4 + (down ? 0 : 0);
+        svg.appendChild(el('rect', {
+          x: xm + 1, y: ly - 11, width: cap.length * 6.2 + 6, height: 15, rx: 4,
+          fill: opts.areaFill, 'fill-opacity': 0.92
+        }));
         svg.appendChild(el('text', {
-          x: xm + 4, y: (y1 + y2) / 2 + 4, 'font-size': 11, fill: opts.arrowColor
-        }, (down ? '\u2193 ' : '\u2191 ') + caption));
+          x: xm + 4, y: ly, 'font-size': 11, fill: opts.arrowColor
+        }, cap));
       }
     }
   }
@@ -402,7 +387,7 @@
     if (!areas.length) {
       var empty = document.createElement('div');
       empty.className = 'msg';
-      empty.textContent = 'Участков нет.';
+      empty.textContent = '\u0423\u0447\u0430\u0441\u0442\u043a\u043e\u0432 \u043d\u0435\u0442.';
       container.appendChild(empty);
       return { areas: areas, mermaid: text };
     }
@@ -421,7 +406,7 @@
     }
     drawOuts(svg, areas, opts);
 
-    svg.setAttribute('viewBox', '0 0 ' + (14 + w + LOOP_W + 34) + ' ' + (y - GAP + 14));
+    svg.setAttribute('viewBox', '0 0 ' + (14 + w + LOOP_W + RIGHT_PAD) + ' ' + (y - GAP + 14));
     svg.setAttribute('width', '100%');
     svg.style.display = 'block';
     container.appendChild(svg);
@@ -452,8 +437,8 @@
       }
       for (k = 0; k < areas[i].outs.length; k++) {
         var o = areas[i].outs[k];
-        var ocap = String(o.text || o.name || '').replace(/"/g, '');
-        lines.push('  B' + i + ' -->|' + ocap + '| B' + o.to);
+        var tail = String(o.text || o.name).replace(/"/g, '');
+        lines.push('  B' + i + ' -->|' + tail + '| B' + o.to);
       }
     }
     return lines.join('\n');
@@ -472,6 +457,6 @@
     lastCell: lastCell,
     rng: rng,
     labelSource: 'text',
-    version: 9
+    version: 10
   };
 })(typeof window !== 'undefined' ? window : this);
