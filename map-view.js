@@ -1,4 +1,4 @@
-/* map-view.js v3 — рисование блок-схемы программы МК-61.
+/* map-view.js v4 — рисование блок-схемы программы МК-61.
    Только картинка. Расчёт (участки, переходы, циклы) берёт из analyze61.js:
    an = { size, rows, blocks, edges, loops, warnings }
    rows[i]   = { addr, len, kind, text }
@@ -15,7 +15,11 @@
       в тексте и в рамках совпадают всегда;
    3) render() возвращает готовый текст mermaid — странице больше не нужно
       собирать его отдельным проходом, и он не может отстать от схемы;
-   4) справа оставлен запас под длинную подпись петли. */
+   4) справа оставлен запас под длинную подпись петли.
+
+   Что нового в v4:
+   5) участок из одной ячейки подписывается «00», а не «00–00» — и на схеме,
+      и в тексте mermaid. */
 (function (global) {
   'use strict';
 
@@ -35,6 +39,12 @@
   function num(v, d) {
     var n = Number(v);
     return (v === undefined || v === null || v === '' || isNaN(n)) ? d : n;
+  }
+  /* диапазон адресов: 00–04, а для одной ячейки — просто 00 */
+  function rng(a, b) {
+    a = num(a, 0);
+    b = num(b, a);
+    return (a === b) ? pad2(a) : pad2(a) + '\u2013' + pad2(b);
   }
   function el(tag, attrs, text) {
     var n = document.createElementNS(NS, tag);
@@ -185,7 +195,7 @@
 
     g.appendChild(el('text', {
       x: x + PAD, y: y + 18, 'font-size': 13, 'font-weight': 700, fill: opts.titleColor
-    }, area.name + ' · ' + pad2(area.start) + '\u2013' + pad2(area.end)));
+    }, area.name + ' · ' + rng(area.start, area.end)));
 
     var ty = y + HEAD_H;
     for (var i = 0; i < lines.length; i++) {
@@ -194,7 +204,7 @@
       if (ln.kind === 'addr') {
         g.appendChild(el('text', {
           x: x + PAD + 34, y: ty - 7, 'font-size': 12, fill: opts.mutedColor
-        }, pad2(ln.addr) + '\u2013' + pad2(ln.last) + '  адрес перехода'));
+        }, rng(ln.addr, ln.last) + '  адрес перехода'));
         continue;
       }
       g.appendChild(el('text', {
@@ -207,7 +217,7 @@
       if (ln.len > 1) {
         g.appendChild(el('text', {
           x: x + PAD + 34, y: ty + 7, 'font-size': 11, fill: opts.mutedColor
-        }, '(' + pad2(ln.addr) + '\u2013' + pad2(ln.last) + ')'));
+        }, '(' + rng(ln.addr, ln.last) + ')'));
       }
     }
 
@@ -314,7 +324,7 @@
       var a = areas[i];
       var parts = [];
       for (k = 0; k < a.rows.length; k++) parts.push(shortCommand(rowText(a.rows[k])));
-      var cap = pad2(a.start) + '\u2013' + pad2(a.end) + ': ' + (parts.join(', ') || '\u2014');
+      var cap = rng(a.start, a.end) + ': ' + (parts.join(', ') || '\u2014');
       if (cap.length > 52) cap = cap.slice(0, 51) + '\u2026';
       lines.push('  B' + i + '["' + cap.replace(/"/g, '') + '"]');
     }
@@ -336,6 +346,7 @@
     edgeLabel: edgeLabel,
     shortCommand: shortCommand,
     lastCell: lastCell,
-    version: 3
+    rng: rng,
+    version: 4
   };
 })(typeof window !== 'undefined' ? window : this);
