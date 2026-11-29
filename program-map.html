@@ -133,7 +133,7 @@
 </div>
 
 <div class="foot">
-  Версия страницы: <span class="ver">5</span> ·
+  Версия страницы: <span class="ver">6</span> ·
   версия карты: <span class="ver" id="mvver">загружаю…</span> ·
   программ в списке: <span id="mvlib">…</span> ·
   <span id="mvmode">…</span>.
@@ -479,7 +479,22 @@ window.__pmStart = function () {
       return;
     }
 
-    var an = AN.analyze(r.bytes);
+    var an = null;
+    try {
+      an = AN.analyze(r.bytes);
+    } catch (err) {
+      out.innerHTML = html + '<div class="warn">Разбор кодов упал: <b>' +
+        esc(err && err.message ? err.message : String(err)) + '</b><br>' +
+        'Проверьте, что загрузился disasm61.js, и обновите страницу.</div>';
+      return;
+    }
+
+    if (!an) {
+      out.innerHTML = html + '<div class="warn">Разбор вернул пустой результат — ' +
+        'декодер не отдал ни одной команды.</div>';
+      return;
+    }
+
     last = an;
 
     if (r.fixes.length) {
@@ -535,7 +550,11 @@ window.__pmStart = function () {
   }
 
   /* Выбор программы из библиотеки. Коды в библиотеке уже полные
-     (адрес — две ячейки), поэтому «журнальный» разворот снимается. */
+     (адрес — две ячейки), поэтому «журнальный» разворот снимается.
+     ВАЖНО: в поле коды кладутся в ШЕСТНАДЦАТЕРИЧНОМ виде — парсер
+     читает это поле как hex. Раньше здесь стоял join(' '), и байт
+     0x61 превращался в «97», который парсер понимал как 0x97 — отсюда
+     «K x≥0 7» вместо «П→x 1» на всех программах из списка. */
   function pickLib(id) {
     var list = readLib();
     var it = null;
@@ -551,7 +570,7 @@ window.__pmStart = function () {
       return true;
     }
 
-    ta.value = codes.join(' ');
+    ta.value = hexOf(codes, codes.length);
     cb.checked = false;
     if (ex) ex.value = '';                 /* готовый пример сбрасывается */
     srcName = 'библиотека: ' + it.name + ' · ' + codes.length + ' яч. · ' +
