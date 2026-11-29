@@ -1,4 +1,4 @@
-/* map-view.js v13 — рисование блок-схемы программы МК-61.
+/* map-view.js v14 — рисование блок-схемы программы МК-61.
    Только картинка. Расчёт (участки, переходы, циклы) берёт из analyze61.js:
    an = { size, rows, blocks, edges, loops, warnings }
    rows[i]   = { addr, len, kind, text }
@@ -33,7 +33,15 @@
        навстречу линии, от блока. Теперь вершина в x2 (край рамки блока),
        основание в x2+10, линия заканчивается в x2+10 и не заходит под
        треугольник. Петли в drawArea не менялись — там направление было
-       верным. */
+       верным.
+   v14 ИСПРАВЛЕН МАРШРУТ СВЯЗИ «ДАЛЬШЕ». В v13 остриё стало верным, но
+       линия по-прежнему обходила блок справа и втыкалась в правую грань:
+       блоки выровнены по левому краю и одинаковы по ширине, поэтому
+       x1 === x2 и обход был лишним. Теперь пунктир «дальше» идёт
+       вертикально от нижней грани источника в верхнюю грань цели по
+       центру и подписан «↓ дальше» сбоку от линии. Колонки
+       COL_DOWN/COL_UP остаются для настоящих переходов (БП, F x=0,
+       F L0), где боковой обход оправдан. */
 
 (function (global) {
   'use strict';
@@ -354,7 +362,11 @@
      v13: линия приходит к цели СПРАВА НАЛЕВО (от колонки xm к блоку), и
      остриё должно смотреть в блок, то есть влево. Вершина треугольника
      ставится на правый край рамки блока (x2), основание — на ARROW правее.
-     Линия заканчивается в x2 + ARROW, поэтому под треугольник не заходит. */
+     Линия заканчивается в x2 + ARROW, поэтому под треугольник не заходит.
+
+     v14: связь «дальше» больше не обходит блок сбоку. Она идёт вертикально
+     по центру от нижней грани источника к верхней грани цели, вершина
+     острия — точно на грани цели. */
   function drawOuts(svg, areas, opts) {
     var lanesDown = 0;
     var lanesUp = 0;
@@ -364,6 +376,28 @@
         var out = from.outs[k];
         var to = areas[out.to];
         if (!to || to._y === undefined) continue;
+
+        if (out.dash) {
+          var cx = from._x + from._w / 2;
+          var downDash = to._y > from._y;
+          var yStart = downDash ? from._y + from._h : from._y;
+          var yTipDash = downDash ? to._y : to._y + to._h;
+          var yBaseDash = downDash ? (yTipDash - ARROW) : (yTipDash + ARROW);
+          svg.appendChild(el('path', {
+            d: 'M' + cx + ',' + yStart + ' V' + yBaseDash,
+            fill: 'none', stroke: opts.arrowColor, 'stroke-width': 2,
+            'stroke-dasharray': '5 4'
+          }));
+          svg.appendChild(el('polygon', {
+            points: cx + ',' + yTipDash + ' ' + (cx - 5) + ',' + yBaseDash + ' ' + (cx + 5) + ',' + yBaseDash,
+            fill: opts.arrowColor
+          }));
+          svg.appendChild(el('text', {
+            x: cx + 8, y: (yStart + yBaseDash) / 2 + 4, 'font-size': 11, fill: opts.arrowColor
+          }, (downDash ? '\u2193 ' : '\u2191 ') + (out.text || out.name)));
+          continue;
+        }
+
         var down = to._y > from._y;
         var lane = down ? lanesDown++ : lanesUp++;
         var col = down ? COL_DOWN : COL_UP;
@@ -483,6 +517,6 @@
     lastCell: lastCell,
     rng: rng,
     labelSource: 'text',
-    version: 13
+    version: 14
   };
 })(typeof window !== 'undefined' ? window : this);
