@@ -129,7 +129,7 @@
 </div>
 
 <footer>
-  МК-61 · карта программы · дубль v2 · <a href="index.html">вернуться в калькулятор</a>
+  МК-61 · карта программы · дубль v3 · <a href="index.html">вернуться в калькулятор</a>
   <div id="progcount"></div>
   <div id="diag"></div>
 </footer>
@@ -489,7 +489,27 @@
       return;
     }
 
-    var an = AN.analyze(r.bytes);
+    /* Разбор может бросить исключение (например, если не подгрузился
+       disasm61.js и в MKDasm пусто). Ловим и говорим об этом прямо,
+       иначе кнопки «Листинг/Схема/Граф» молча перестают работать. */
+    var an = null;
+    try {
+      an = AN.analyze(r.bytes);
+    } catch (err) {
+      var why = String((err && err.message) || err || 'неизвестная ошибка');
+      out.innerHTML = html +
+        '<div class="bad">Разбор кодов упал: <b>' + esc(why) + '</b><br>' +
+        'Чаще всего это значит, что не загрузился <code>disasm61.js</code> — ' +
+        'обновите страницу с обходом кэша (<code>?v=3</code>).</div>';
+      diag.textContent = 'ошибка разбора: ' + why;
+      return;
+    }
+
+    if (!an) {
+      out.innerHTML = html + '<div class="bad">Разбор вернул пустой результат.</div>';
+      return;
+    }
+
     last = an;
 
     if (r.fixes && r.fixes.length) {
@@ -668,11 +688,13 @@
       diag.textContent = 'найдены модули: ' + (names.join(', ') || 'ни одного');
     } else {
       diag.textContent = 'модули: analyze61' + (A ? ' · codes-addr' : '') +
+        ' · case' + (window.MKDasm ? ' · disasm61' : ' · disasm61 НЕТ') +
         ' · map-view' + (MV.version ? ' v' + MV.version : '');
     }
   }
 
   Promise.all([
+    load('disasm61.js'),     /* нужен analyze61: без него разбор падает */
     load('codes-addr.js'),
     load('analyze61.js'),
     load('map-view.js')
