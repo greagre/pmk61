@@ -62,6 +62,7 @@
   .linia .a { color: #9aa1ad; min-width: 22px; }
   .linia .c { color: #1c1f24; }
   .linia .cells { color: #9aa1ad; font-size: 12px; }
+  .linia .bytes { color: #6b7280; font-size: 12px; letter-spacing: .3px; }
   .linia.addr { padding-top: 0; }
   .linia.addr .a, .linia.addr .c { color: #9aa1ad; font-size: 12px; }
   .jump { font-size: 12px; padding: 5px 10px 6px 42px; color: #24468f;
@@ -130,17 +131,24 @@
 <div id="out"></div>
 
 <div class="card">
+  <label class="chk" style="margin-top:0">
+    <input type="checkbox" id="regs">
+    <span>передавать регистры из карточки — <b id="regsinfo">—</b></span>
+  </label>
+  <div class="hint" style="margin:0 0 8px">Выключено — в калькулятор уходят только коды,
+    числа вводите сами. Включено — подставятся готовые, как в библиотеке.</div>
+
   <div class="btns">
     <button class="btn2 primary" id="calcBtn">➜ В калькулятор</button>
     <button class="btn2" id="mmBtn">Скопировать граф для чата</button>
   </div>
-  <div class="hint">Отправляет коды и регистры в память калькулятора — там останется
-    нажать «Пуск» и посмотреть результат.</div>
+  <div class="hint">Отправляет коды в память калькулятора — там останется нажать «Пуск».
+    Регистры уйдут, только если включена галочка выше.</div>
   <div id="mmBox"></div>
 </div>
 
 <div class="foot">
-  Версия страницы: <span class="ver">7</span> ·
+  Версия страницы: <span class="ver">8</span> ·
   версия карты: <span class="ver" id="mvver">загружаю…</span> ·
   программ в списке: <span id="mvlib">…</span> ·
   <span id="mvmode">…</span>.
@@ -203,6 +211,8 @@ window.__pmStart = function () {
   var mmBtn = document.getElementById('mmBtn');
   var calcBtn = document.getElementById('calcBtn');
   var mmBox = document.getElementById('mmBox');
+  var regsBox = document.getElementById('regs');
+  var regsinfo = document.getElementById('regsinfo');
   var mvver = document.getElementById('mvver');
   var mvlib = document.getElementById('mvlib');
   var mvmode = document.getElementById('mvmode');
@@ -300,6 +310,76 @@ window.__pmStart = function () {
            two(d.getHours()) + ':' + two(d.getMinutes());
   }
 
+  /* ---------- байты одной команды ----------
+     Трёхбайтные команды (переходы и вызовы) раскладываем по ячейкам:
+     5D | 00 | 02 — код, старший байт адреса, младший. Это единственное
+     место, где видно, что адрес занимает ДВЕ ячейки, а не одну, —
+     из-за этого и съезжают все адреса после такой команды. */
+  function bytesOf(bytes, addr, len) {
+    if (!bytes || !len || len < 2) return '';
+    var a = [];
+    for (var i = 0; i < len; i++) {
+      var v = (Number(bytes[addr + i]) | 0) & 255;
+      a.push((v < 16 ? '0' : '') + v.toString(16).toUpperCase());
+    }
+    return ' <span class="bytes">' + a.join(' | ') + '</span>';
+  }
+
+  /* ---------- операнды и проверка адресов ----------
+     used[n] = адрес команды, которой принадлежит ячейка n как операнд.
+     Если переход целится в такую ячейку — программа почти наверняка
+     ошибочна: исполнение начнётся со средины команды. */
+  function operandMap(an) {
+    var used = {};
+    for (var q = 0; q < an.rows.length; q++) {
+      var r = an.rows[q];
+      var len = (r.len > 0) ? r.len : 1;
+      for (var k = 1; k < len; k++) used[r.addr + k] = r.addr;
+    }
+    return used;
+  }
+
+  function operandHits(an) {
+    var used = operandMap(an);
+    var hits = [];
+    for (var e = 0; e < an.edges.length; e++) {
+      var t = Number(an.edges[e].target) | 0;
+      if (used[t] != null) hits.push({ to: t, owner: used[t] });
+    }
+    return hits;
+  }
+
+  /* Счёт ячеек по видам: команды и их операнды. В сумме должно дать an.size. */
+  function countCells(an) {
+    var cmds = 0, operands = 0;
+    for (var q = 0; q < an.rows.length; q++) {
+      var len = (an.rows[q].len > 0) ? an.rows[q].len : 1;
+      cmds++;
+      if (len > 1) operands += (len - 1);
+    }
+    return { cmds: cmds, operands: operands };
+  }
+
+  /* Регистры из карточки: {0: 7} → «R0 = 7». */
+  function regsText(data) {
+    var parts = [];
+    if (data && typeof data === 'object') {
+      var keys = Object.keys(data);
+      for (var i = 0; i < keys.length; i++) {
+        var k = keys[i];
+        var v = data[k];
+        if (v === '' || v == null) continue;
+        parts.push('R' + k + ' = ' + v);
+      }
+    }
+    return parts.length ? parts.join(', ') : '—';
+  }
+
+  function showRegs() {
+    if (!regsinfo) return;
+    regsinfo.textContent = regsText(srcData);
+  }
+
   /* ---------- список программ ----------
      Источник тот же, что у библиотеки в калькуляторе:
        • встроенные примеры — из shelf.js (window.MKSHELF.builtin);
@@ -309,7 +389,8 @@ window.__pmStart = function () {
      приводим к плоскому и обрезаем хвост из пустых шагов (К НОП, 0x54).
 
      data (регистры) тоже забираем: страница отдаёт их калькулятору
-     кнопкой «В калькулятор», чтобы пример считался без ручного ввода.
+     кнопкой «В калькулятор», но только при включённой галочке —
+     иначе прогон получается «с подсказкой», а не проверкой.
 
      Список НЕ фиксирован: библиотека пополняется, поэтому он
      перечитывается по кнопке ⟳, при возврате на страницу и при
@@ -435,7 +516,7 @@ window.__pmStart = function () {
   }
 
   /* ---------- листинг ---------- */
-  function drawList(an) {
+  function drawList(an, bytes) {
     if (!an.blocks.length) return '<div class="msg">Участков нет.</div>';
     var h = [];
     for (var i = 0; i < an.blocks.length; i++) {
@@ -447,7 +528,8 @@ window.__pmStart = function () {
         if (!r) continue;
         var len = (r.len > 0) ? r.len : 1;
         var cells = (len > 1)
-          ? ' <span class="cells">(' + rng(r.addr, r.addr + len - 1) + ')</span>'
+          ? ' <span class="cells">(' + rng(r.addr, r.addr + len - 1) + ')</span>' +
+            bytesOf(bytes, r.addr, len)
           : '';
         h.push('<div class="linia"><span class="a">' + pad(r.addr) +
                '</span><span class="c">' + esc(r.text || '—') + cells + '</span></div>');
@@ -522,7 +604,12 @@ window.__pmStart = function () {
               esc(parts.join('; ')) + '</div>';
     }
 
-    html += '<div class="sum">' + an.size + ' яч. · участков ' + an.blocks.length +
+    /* «11 яч.» само по себе не говорит, откуда они: команд 9 и операндов 2.
+       Теперь видно, что ячеек больше, чем команд, и почему. */
+    var cnt = countCells(an);
+    html += '<div class="sum">' + an.size + ' яч. · команд ' + cnt.cmds +
+            ' · операндов ' + cnt.operands +
+            ' · участков ' + an.blocks.length +
             ' · переходов ' + an.edges.length + ' · циклов ' + an.loops.length +
             ' · замечаний ' + an.warnings.length + '</div>';
 
@@ -538,13 +625,26 @@ window.__pmStart = function () {
       html += '<div class="warn">' + w.join('<br>') + '</div>';
     }
 
+    /* Переход внутрь трёхбайтной команды — тихая ошибка: листинг
+       выглядит правдоподобно, а исполнение начинается с операнда. */
+    var hits = operandHits(an);
+    if (hits.length) {
+      var hh = [];
+      for (var q = 0; q < hits.length; q++) {
+        hh.push('адрес ' + pad(hits[q].to) + ' — это операнд команды с адреса ' +
+                pad(hits[q].owner));
+      }
+      html += '<div class="warn">Переход внутрь команды: ' + hh.join('<br>') +
+              '<br>Такой адрес обрывает команду на середине — проверьте, не съехали ли ячейки.</div>';
+    }
+
     if (an.size === 0) {
       html += '<div class="msg">Пустая программа: только пустые шаги. Собирать нечего.</div>';
       out.innerHTML = html;
       return;
     }
 
-    html += (view === 'map') ? '<div id="mapBox"></div>' : drawList(an);
+    html += (view === 'map') ? '<div id="mapBox"></div>' : drawList(an, r.bytes);
     out.innerHTML = html;
 
     if (view === 'map') {
@@ -593,6 +693,7 @@ window.__pmStart = function () {
     srcData = it.data || {};
     srcName = 'библиотека: ' + it.name + ' · ' + codes.length + ' яч. · ' +
               hexOf(codes, 8);
+    showRegs();
     render();
     return true;
   }
@@ -603,6 +704,7 @@ window.__pmStart = function () {
     srcName = 'введено вручную';
     srcTitle = '';
     srcData = {};
+    showRegs();
     render();
   };
   cb.onchange = render;
@@ -614,6 +716,7 @@ window.__pmStart = function () {
       srcName = 'пример: ' + ex.options[ex.selectedIndex].text;
       srcTitle = ex.options[ex.selectedIndex].text;
       srcData = {};
+      showRegs();
       ta.value = EX[ex.value];
       render();
     };
@@ -651,7 +754,11 @@ window.__pmStart = function () {
 
      prog отдаём плоским списком чисел (как ждёт ядро), bytes берём
      из того же парсера, что и разбор, — тогда в калькулятор уходит
-     ровно то, что нарисовано на схеме. */
+     ровно то, что нарисовано на схеме.
+
+     Регистры — ТОЛЬКО по галочке. По умолчанию она выключена: иначе
+     числа приходят из карточки библиотеки, и прогон превращается
+     в проверку «подставили 7 — получили 5040» вместо честного ввода. */
   calcBtn.onclick = function () {
     var r = null;
     try { r = A.parse(ta.value, { fixAddr: cb.checked }); }
@@ -662,11 +769,13 @@ window.__pmStart = function () {
       return;
     }
 
+    var useRegs = !!(regsBox && regsBox.checked);
+
     var payload = {
       from: 'Карта программы',
       title: srcTitle || 'из карты',
       prog: r.bytes.slice(),
-      data: srcData || {},
+      data: useRegs ? (srcData || {}) : {},
       savedAt: Date.now()
     };
 
@@ -684,10 +793,12 @@ window.__pmStart = function () {
       return;
     }
 
-    var regs = Object.keys(payload.data).length;
+    var regNote = useRegs
+      ? 'регистры из карточки: ' + esc(regsText(payload.data))
+      : 'регистры не передавала — введите их сами';
     mmBox.innerHTML = '<div class="src">Отправлено в калькулятор: <b>' +
-      esc(payload.title) + '</b> · ' + payload.prog.length + ' яч. · регистров ' +
-      regs + '. <a href="index.html">открыть сейчас</a></div>';
+      esc(payload.title) + '</b> · ' + payload.prog.length + ' яч. · ' +
+      regNote + '. <a href="index.html">открыть сейчас</a></div>';
 
     location.href = 'index.html';
   };
@@ -716,6 +827,7 @@ window.__pmStart = function () {
   if (ex) ex.value = 'loop';
 
   updateLibInfo();
+  showRegs();
 
   var qcode = query('code');
   var qfix = query('fix');
@@ -730,6 +842,7 @@ window.__pmStart = function () {
     if (ex) ex.value = '';
     srcTitle = '';
     srcData = {};
+    showRegs();
     srcName = 'калькулятор · ' +
       qcode.trim().split(/\s+/).filter(Boolean).length + ' яч.';
     var note = document.createElement('div');
