@@ -57,13 +57,13 @@
          margin-bottom: 9px; background: #fff; }
   .bh { font: 700 12px system-ui, sans-serif; color: #5b6270; background: #f2f4f7;
         padding: 6px 10px; }
-  .row { display: flex; gap: 10px; padding: 3px 10px;
-         font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
-  .row .a { color: #9aa1ad; min-width: 22px; }
-  .row .c { color: #1c1f24; }
-  .row .cells { color: #9aa1ad; font-size: 12px; }
-  .row.addr { padding-top: 0; }
-  .row.addr .a, .row.addr .c { color: #9aa1ad; font-size: 12px; }
+  .linia { display: flex; gap: 10px; padding: 3px 10px;
+           font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 13px; }
+  .linia .a { color: #9aa1ad; min-width: 22px; }
+  .linia .c { color: #1c1f24; }
+  .linia .cells { color: #9aa1ad; font-size: 12px; }
+  .linia.addr { padding-top: 0; }
+  .linia.addr .a, .linia.addr .c { color: #9aa1ad; font-size: 12px; }
   .jump { font-size: 12px; padding: 5px 10px 6px 42px; color: #24468f;
           background: #eef2fb; border-top: 1px dashed #d5deef; }
   .jump.back { color: #a35f06; background: #fff5e6; border-top-color: #f0d8b4; }
@@ -71,6 +71,8 @@
            padding: 10px; border-radius: 10px; overflow-x: auto; white-space: pre; }
   .btn2 { font-size: 13px; padding: 8px 12px; border-radius: 9px; border: 1px solid #cfd4dc;
           background: #fff; color: #1c1f24; cursor: pointer; }
+  .btn2.primary { background: #2f6fed; border-color: #2f6fed; color: #fff; font-weight: 600; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
   .foot { font-size: 12px; color: #8a909c; line-height: 1.5; margin-top: 8px; }
   .foot code { background: #eceff3; padding: 1px 4px; border-radius: 4px; }
   .ver { color: #5b6270; font-weight: 600; }
@@ -128,12 +130,17 @@
 <div id="out"></div>
 
 <div class="card">
-  <button class="btn2" id="mmBtn">Скопировать граф для чата</button>
+  <div class="btns">
+    <button class="btn2 primary" id="calcBtn">➜ В калькулятор</button>
+    <button class="btn2" id="mmBtn">Скопировать граф для чата</button>
+  </div>
+  <div class="hint">Отправляет коды и регистры в память калькулятора — там останется
+    нажать «Пуск» и посмотреть результат.</div>
   <div id="mmBox"></div>
 </div>
 
 <div class="foot">
-  Версия страницы: <span class="ver">6</span> ·
+  Версия страницы: <span class="ver">7</span> ·
   версия карты: <span class="ver" id="mvver">загружаю…</span> ·
   программ в списке: <span id="mvlib">…</span> ·
   <span id="mvmode">…</span>.
@@ -194,6 +201,7 @@ window.__pmStart = function () {
   var bMap = document.getElementById('vMap');
   var bList = document.getElementById('vList');
   var mmBtn = document.getElementById('mmBtn');
+  var calcBtn = document.getElementById('calcBtn');
   var mmBox = document.getElementById('mmBox');
   var mvver = document.getElementById('mvver');
   var mvlib = document.getElementById('mvlib');
@@ -233,6 +241,8 @@ window.__pmStart = function () {
   var last = null;
   var lastMap = null;
   var srcName = 'пример';
+  var srcTitle = '';
+  var srcData = {};
 
   function esc(s) {
     return String(s == null ? '' : s)
@@ -298,11 +308,15 @@ window.__pmStart = function () {
      prog бывает плоским списком кодов или парами [код, адрес] —
      приводим к плоскому и обрезаем хвост из пустых шагов (К НОП, 0x54).
 
+     data (регистры) тоже забираем: страница отдаёт их калькулятору
+     кнопкой «В калькулятор», чтобы пример считался без ручного ввода.
+
      Список НЕ фиксирован: библиотека пополняется, поэтому он
      перечитывается по кнопке ⟳, при возврате на страницу и при
      изменении localStorage в другой вкладке. */
   var NOP = 0x54;
   var LIB_KEY = 'pmk61/library';
+  var BRIDGE_KEY = 'pmk61/bridge';
 
   function toFlat(prog) {
     var a = [];
@@ -327,7 +341,8 @@ window.__pmStart = function () {
           kind: 'b',
           name: b[i].title || ('Встроенная ' + (i + 1)),
           note: b[i].check || '',
-          prog: b[i].prog
+          prog: b[i].prog,
+          data: (b[i].data && typeof b[i].data === 'object') ? b[i].data : {}
         });
       }
     }
@@ -347,7 +362,8 @@ window.__pmStart = function () {
             /* время в названии — чтобы две «Площади круга» не путались */
             name: tm ? nm + ' · ' + tm : nm,
             note: '',
-            prog: rec.prog
+            prog: rec.prog,
+            data: (rec.data && typeof rec.data === 'object') ? rec.data : {}
           });
         }
       }
@@ -433,7 +449,7 @@ window.__pmStart = function () {
         var cells = (len > 1)
           ? ' <span class="cells">(' + rng(r.addr, r.addr + len - 1) + ')</span>'
           : '';
-        h.push('<div class="row"><span class="a">' + pad(r.addr) +
+        h.push('<div class="linia"><span class="a">' + pad(r.addr) +
                '</span><span class="c">' + esc(r.text || '—') + cells + '</span></div>');
         if (len > 1) {
           var shownAs = false;
@@ -441,7 +457,7 @@ window.__pmStart = function () {
             if (an.rows[k] && an.rows[k].addr === r.addr + 1) shownAs = true;
           }
           if (!shownAs) {
-            h.push('<div class="row addr"><span class="a">' + rng(r.addr + 1, r.addr + len - 1) +
+            h.push('<div class="linia addr"><span class="a">' + rng(r.addr + 1, r.addr + len - 1) +
                    '</span><span class="c">адрес перехода</span></div>');
           }
         }
@@ -573,6 +589,8 @@ window.__pmStart = function () {
     ta.value = hexOf(codes, codes.length);
     cb.checked = false;
     if (ex) ex.value = '';                 /* готовый пример сбрасывается */
+    srcTitle = it.name;
+    srcData = it.data || {};
     srcName = 'библиотека: ' + it.name + ' · ' + codes.length + ' яч. · ' +
               hexOf(codes, 8);
     render();
@@ -581,7 +599,12 @@ window.__pmStart = function () {
 
   bMap.onclick = function () { setView('map'); };
   bList.onclick = function () { setView('list'); };
-  ta.oninput = function () { srcName = 'введено вручную'; render(); };
+  ta.oninput = function () {
+    srcName = 'введено вручную';
+    srcTitle = '';
+    srcData = {};
+    render();
+  };
   cb.onchange = render;
 
   if (ex) {
@@ -589,6 +612,8 @@ window.__pmStart = function () {
       if (!ex.value) return;
       if (lib) lib.value = '';
       srcName = 'пример: ' + ex.options[ex.selectedIndex].text;
+      srcTitle = ex.options[ex.selectedIndex].text;
+      srcData = {};
       ta.value = EX[ex.value];
       render();
     };
@@ -616,6 +641,56 @@ window.__pmStart = function () {
   document.addEventListener('visibilitychange', function () {
     if (!document.hidden) updateLibInfo();
   });
+
+  /* ---------- отправка в калькулятор ----------
+     Кладём программу в тот же ключ, откуда её читает shelf.js:
+     BRIDGE_KEY = 'pmk61/bridge'. takeBridge() в калькуляторе
+     вызывается на старте (через 80 мс) и делает
+     MKUI.loadProgram(toFlat(obj.prog), obj.data, …) — то есть коды
+     встают в память, а регистры в R0…R E. Потом «Пуск».
+
+     prog отдаём плоским списком чисел (как ждёт ядро), bytes берём
+     из того же парсера, что и разбор, — тогда в калькулятор уходит
+     ровно то, что нарисовано на схеме. */
+  calcBtn.onclick = function () {
+    var r = null;
+    try { r = A.parse(ta.value, { fixAddr: cb.checked }); }
+    catch (e) { r = null; }
+
+    if (!r || !r.bytes.length) {
+      mmBox.innerHTML = '<div class="msg">Нет кодов — отправлять нечего.</div>';
+      return;
+    }
+
+    var payload = {
+      from: 'Карта программы',
+      title: srcTitle || 'из карты',
+      prog: r.bytes.slice(),
+      data: srcData || {},
+      savedAt: Date.now()
+    };
+
+    var ok = true, why = '';
+    try {
+      localStorage.setItem(BRIDGE_KEY, JSON.stringify(payload));
+    } catch (e) {
+      ok = false;
+      why = (e && e.message) ? e.message : String(e);
+    }
+
+    if (!ok) {
+      mmBox.innerHTML = '<div class="warn">Не смогла записать программу в память ' +
+        'браузера: ' + esc(why) + '. Откройте страницу по адресу сайта, а не файлом.</div>';
+      return;
+    }
+
+    var regs = Object.keys(payload.data).length;
+    mmBox.innerHTML = '<div class="src">Отправлено в калькулятор: <b>' +
+      esc(payload.title) + '</b> · ' + payload.prog.length + ' яч. · регистров ' +
+      regs + '. <a href="index.html">открыть сейчас</a></div>';
+
+    location.href = 'index.html';
+  };
 
   mmBtn.onclick = function () {
     if (!last) { mmBox.innerHTML = '<div class="msg">Сначала введите программу.</div>'; return; }
@@ -653,6 +728,8 @@ window.__pmStart = function () {
        поэтому «журнальный» разворот адреса здесь только испортил бы разбор. */
     cb.checked = (qfix === '1');
     if (ex) ex.value = '';
+    srcTitle = '';
+    srcData = {};
     srcName = 'калькулятор · ' +
       qcode.trim().split(/\s+/).filter(Boolean).length + ' яч.';
     var note = document.createElement('div');
